@@ -1,61 +1,177 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap');
+@import 'tailwindcss';
 
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
+@theme {
+  --font-sans: 'Inter', ui-sans-serif, system-ui, sans-serif;
 
-body {
-  font-family: 'Inter', system-ui, sans-serif;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
+  /* Naranja de la marca (#FDA310). 700+ se usa para texto sobre blanco (contraste ≥ 4.5:1). */
+  --color-primary-50: #fff8e6;
+  --color-primary-100: #ffedb3;
+  --color-primary-200: #ffe180;
+  --color-primary-300: #ffd54d;
+  --color-primary-400: #ffc226;
+  --color-primary-500: #fda310;
+  --color-primary-600: #e68a00;
+  --color-primary-700: #9a5b00;
+  --color-primary-800: #6e4100;
+  --color-primary-900: #3d2400;
+
+  /* Neutros cálidos, derivados del naranja */
+  --color-ink: #1f1a14;
+  --color-ink-soft: #5c5348;
+  --color-ink-muted: #6f665b;
+  --color-line: #ebe5dc;
+  --color-paper: #faf8f4;
+
+  --shadow-card: 0 1px 2px rgb(31 26 20 / 0.06), 0 8px 24px -12px rgb(31 26 20 / 0.12);
+  --shadow-pop: 0 4px 8px -2px rgb(31 26 20 / 0.08), 0 20px 40px -12px rgb(31 26 20 / 0.22);
+
+  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-/* Custom scrollbar */
-::-webkit-scrollbar {
-  width: 8px;
+@layer base {
+  html {
+    -webkit-tap-highlight-color: transparent;
+    scroll-padding-top: 6rem;
+  }
+
+  body {
+    @apply bg-white font-sans text-ink antialiased;
+    font-feature-settings: 'cv11', 'ss01';
+  }
+
+  ::selection {
+    background: var(--color-primary-200);
+    color: var(--color-ink);
+  }
+
+  input,
+  textarea {
+    caret-color: var(--color-primary-600);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-primary-600);
+    outline-offset: 2px;
+  }
+
+  a {
+    text-underline-offset: 3px;
+  }
+
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+  }
+
+  table {
+    font-variant-numeric: tabular-nums;
+  }
+
+  * {
+    scrollbar-color: var(--color-primary-300) transparent;
+  }
 }
 
-::-webkit-scrollbar-track {
-  background: #f1f1f1;
+/* Botones y campos compartidos */
+@utility btn {
+  @apply inline-flex min-h-11 items-center justify-center gap-2 rounded-xl px-5 text-sm font-semibold whitespace-nowrap transition-[background-color,color,box-shadow,transform] duration-150 select-none active:scale-[0.98] disabled:pointer-events-none disabled:opacity-50;
 }
 
-::-webkit-scrollbar-thumb {
-  background: #FDA310;
-  border-radius: 4px;
+@utility btn-primary {
+  @apply btn bg-primary-500 text-ink hover:bg-primary-400;
 }
 
-::-webkit-scrollbar-thumb:hover {
-  background: #E68A00;
+@utility btn-secondary {
+  @apply btn border border-line bg-white text-ink hover:border-ink-muted/40 hover:bg-paper;
 }
 
-/* Date picker custom styles */
+@utility btn-ghost {
+  @apply btn text-ink-soft hover:bg-paper hover:text-ink;
+}
+
+@utility btn-danger {
+  @apply btn bg-red-600 text-white hover:bg-red-700;
+}
+
+@utility icon-btn {
+  @apply inline-flex size-10 shrink-0 items-center justify-center rounded-full text-ink-soft transition-colors hover:bg-paper hover:text-ink;
+}
+
+@utility field {
+  @apply block min-h-11 w-full rounded-xl border border-line bg-white px-4 text-base text-ink transition-[border-color,box-shadow] placeholder:text-ink-muted hover:border-ink-muted/40 focus:border-primary-600 focus:ring-4 focus:ring-primary-200/60 focus:outline-none sm:text-sm;
+}
+
+@utility label {
+  @apply mb-1.5 block text-sm font-medium text-ink;
+}
+
+/* Skeleton */
+@utility skeleton {
+  @apply rounded-lg bg-line/70 motion-safe:animate-pulse;
+}
+
+/* react-datepicker con la paleta de la marca */
 .react-datepicker-wrapper {
   width: 100%;
 }
 
 .react-datepicker {
-  font-family: 'Inter', sans-serif !important;
-  border: 1px solid #e5e7eb !important;
-  border-radius: 12px !important;
+  font-family: var(--font-sans) !important;
+  border: 1px solid var(--color-line) !important;
+  border-radius: 14px !important;
+  box-shadow: var(--shadow-pop);
+  overflow: hidden;
 }
 
 .react-datepicker__header {
-  background-color: #FDA310 !important;
-  border-bottom: none !important;
-  border-radius: 12px 12px 0 0 !important;
+  background: var(--color-paper) !important;
+  border-bottom: 1px solid var(--color-line) !important;
 }
 
-.react-datepicker__current-month,
+.react-datepicker__current-month {
+  color: var(--color-ink) !important;
+  font-weight: 600 !important;
+}
+
 .react-datepicker__day-name {
-  color: white !important;
+  color: var(--color-ink-muted) !important;
 }
 
-.react-datepicker__day--selected {
-  background-color: #FDA310 !important;
-  border-radius: 50% !important;
+.react-datepicker__day {
+  border-radius: 999px !important;
 }
 
 .react-datepicker__day:hover {
-  background-color: #FFF8E6 !important;
-  border-radius: 50% !important;
+  background: var(--color-primary-100) !important;
+}
+
+.react-datepicker__day--in-range,
+.react-datepicker__day--in-selecting-range {
+  background: var(--color-primary-100) !important;
+  color: var(--color-ink) !important;
+}
+
+.react-datepicker__day--selected,
+.react-datepicker__day--range-start,
+.react-datepicker__day--range-end {
+  background: var(--color-primary-500) !important;
+  color: var(--color-ink) !important;
+  font-weight: 600;
+}
+
+.react-datepicker__day--keyboard-selected {
+  background: var(--color-primary-200) !important;
+}
+
+.react-datepicker__day--disabled {
+  color: #c9c1b6 !important;
+}
+
+.react-datepicker__navigation-icon::before {
+  border-color: var(--color-ink-soft) !important;
+}
+
+.react-datepicker__triangle {
+  display: none;
 }

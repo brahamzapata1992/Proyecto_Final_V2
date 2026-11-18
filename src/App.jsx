@@ -1,55 +1,78 @@
-import { Routes, Route, Navigate } from 'react-router-dom';
+import { Suspense, lazy, useEffect } from 'react';
+import { Routes, Route, Navigate, Outlet, useLocation } from 'react-router';
 import Header from './components/Header';
 import Footer from './components/Footer';
 import WhatsAppButton from './components/WhatsAppButton';
 import Home from './pages/Home';
-import ProductDetail from './pages/ProductDetail';
 import Login from './pages/Login';
 import Register from './pages/Register';
 import Profile from './pages/Profile';
 import NotFound from './pages/NotFound';
-import AdminLayout from './pages/admin/AdminLayout';
-import AdminUsers from './pages/admin/AdminUsers';
-import AdminCategories from './pages/admin/AdminCategories';
-import AdminProducts from './pages/admin/AdminProducts';
 
-// Layout component for public routes
-const PublicLayout = ({ children }) => (
-  <>
+// Se cargan bajo demanda: el detalle trae el calendario y el admin solo lo usan administradores
+const ProductDetail = lazy(() => import('./pages/ProductDetail'));
+const AdminLayout = lazy(() => import('./pages/admin/AdminLayout'));
+const AdminUsers = lazy(() => import('./pages/admin/AdminUsers'));
+const AdminCategories = lazy(() => import('./pages/admin/AdminCategories'));
+const AdminProducts = lazy(() => import('./pages/admin/AdminProducts'));
+
+const PageFallback = () => (
+  <div className="mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8" aria-busy="true">
+    <div className="skeleton h-8 w-48" />
+  </div>
+);
+
+const ScrollToTop = () => {
+  const { pathname } = useLocation();
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [pathname]);
+  return null;
+};
+
+const PublicLayout = () => (
+  <div className="flex min-h-dvh flex-col">
     <Header />
-    <div className="flex-1">
-      {children}
+    <div className="flex-1 pt-16 md:pt-20">
+      <Suspense fallback={<PageFallback />}>
+        <Outlet />
+      </Suspense>
     </div>
     <Footer />
     <WhatsAppButton />
-  </>
+  </div>
 );
 
-const App = () => {
-  return (
-    <div className="flex flex-col min-h-screen">
-      <Routes>
-        {/* Admin Routes - No Header/Footer */}
-        <Route path="/admin" element={<AdminLayout />}>
-          <Route index element={<Navigate to="/admin/usuarios" replace />} />
-          <Route path="usuarios" element={<AdminUsers />} />
-          <Route path="categorias" element={<AdminCategories />} />
-          <Route path="productos" element={<AdminProducts />} />
-        </Route>
+const App = () => (
+  <>
+    <ScrollToTop />
+    <Routes>
+      <Route
+        path="/admin"
+        element={
+          <Suspense fallback={<PageFallback />}>
+            <AdminLayout />
+          </Suspense>
+        }
+      >
+        <Route index element={<Navigate to="/admin/usuarios" replace />} />
+        <Route path="usuarios" element={<AdminUsers />} />
+        <Route path="categorias" element={<AdminCategories />} />
+        <Route path="productos" element={<AdminProducts />} />
+      </Route>
 
-        {/* Public Routes - With Header/Footer */}
-        <Route path="/" element={<PublicLayout><Home /></PublicLayout>} />
+      <Route element={<PublicLayout />}>
+        <Route path="/" element={<Home />} />
         <Route path="/home" element={<Navigate to="/" replace />} />
-        <Route path="/producto/:id" element={<PublicLayout><ProductDetail /></PublicLayout>} />
-        <Route path="/login" element={<PublicLayout><Login /></PublicLayout>} />
+        <Route path="/producto/:id" element={<ProductDetail />} />
+        <Route path="/login" element={<Login />} />
         <Route path="/inicioSesion" element={<Navigate to="/login" replace />} />
-        <Route path="/registro" element={<PublicLayout><Register /></PublicLayout>} />
-        <Route path="/perfil" element={<PublicLayout><Profile /></PublicLayout>} />
-        <Route path="/error" element={<PublicLayout><NotFound /></PublicLayout>} />
-        <Route path="*" element={<PublicLayout><NotFound /></PublicLayout>} />
-      </Routes>
-    </div>
-  );
-};
+        <Route path="/registro" element={<Register />} />
+        <Route path="/perfil" element={<Profile />} />
+        <Route path="*" element={<NotFound />} />
+      </Route>
+    </Routes>
+  </>
+);
 
 export default App;

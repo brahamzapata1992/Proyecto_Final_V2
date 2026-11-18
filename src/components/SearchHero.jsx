@@ -1,152 +1,160 @@
-import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import DatePicker from 'react-datepicker';
-import { Search, Calendar, ChevronDown } from 'lucide-react';
+import { useCallback, useId, useMemo, useRef, useState } from 'react';
+import { useNavigate } from 'react-router';
+import { ChevronDown, Search } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import "react-datepicker/dist/react-datepicker.css";
+import useDismiss from '../hooks/useDismiss';
+import { productCover } from '../config/api';
 
 import fondoHome from '../assets/home/fondo_home.svg';
-import mujerHome from '../assets/home/imagen_home_mujer.svg';
+import mujerHome from '../assets/home/mujer_home.webp';
 
-const SearchHero = () => {
+const SearchHero = ({ initialQuery = '', initialCategory = '', onSearch }) => {
   const { categories, products } = useApp();
   const navigate = useNavigate();
-  
-  const [searchTerm, setSearchTerm] = useState('');
-  const [startDate, setStartDate] = useState(null);
-  const [endDate, setEndDate] = useState(null);
-  const [selectedCategory, setSelectedCategory] = useState('');
-  const [showResults, setShowResults] = useState(false);
+  const listId = useId();
+  const boxRef = useRef(null);
 
-  const filteredProducts = products.filter(product =>
-    product.name?.toLowerCase().includes(searchTerm.toLowerCase())
-  ).slice(0, 5);
+  const [query, setQuery] = useState(initialQuery);
+  const [category, setCategory] = useState(initialCategory);
+  const [open, setOpen] = useState(false);
+  const [highlight, setHighlight] = useState(-1);
 
-  const handleSearch = () => {
-    if (searchTerm || selectedCategory) {
-      navigate(`/?search=${searchTerm}&category=${selectedCategory}`);
+  const close = useCallback(() => {
+    setOpen(false);
+    setHighlight(-1);
+  }, []);
+  useDismiss(boxRef, open, close);
+
+  const suggestions = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return [];
+    return products.filter((p) => p.name?.toLowerCase().includes(q)).slice(0, 6);
+  }, [query, products]);
+
+  const showList = open && suggestions.length > 0;
+
+  const submit = (e) => {
+    e.preventDefault();
+    if (highlight >= 0 && suggestions[highlight]) {
+      navigate(`/producto/${suggestions[highlight].id}`);
+      return;
     }
+    close();
+    onSearch({ q: query.trim(), categoria: category });
   };
 
-  const handleProductClick = (productId) => {
-    navigate(`/producto/${productId}`);
-    setShowResults(false);
-    setSearchTerm('');
+  const onKeyDown = (e) => {
+    if (!showList) return;
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      setHighlight((h) => (h + 1) % suggestions.length);
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      setHighlight((h) => (h <= 0 ? suggestions.length - 1 : h - 1));
+    }
   };
 
   return (
     <section
-      className="relative mt-20 min-h-[320px] md:min-h-[280px] flex items-center overflow-hidden"
-      style={{
-        backgroundImage: `url(${fondoHome})`,
-        backgroundSize: 'cover',
-        backgroundPosition: 'center',
-      }}
+      className="relative isolate overflow-hidden bg-primary-600 bg-cover bg-center"
+      style={{ backgroundImage: `url(${fondoHome})` }}
     >
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 w-full">
-        <div className="max-w-3xl">
-          <h1 className="text-2xl md:text-3xl font-bold text-white mb-6">
+      <div className="mx-auto grid max-w-7xl items-end gap-6 px-4 py-10 sm:px-6 md:py-14 lg:grid-cols-[minmax(0,1fr)_320px] lg:px-8 lg:py-16">
+        <div>
+          <h1 className="max-w-2xl text-3xl font-bold tracking-tight text-white drop-shadow-[0_1px_8px_rgb(61_36_0/0.35)] md:text-4xl lg:text-[2.75rem] lg:leading-[1.1]">
             Busca el instrumento que deseas rentar al mejor precio
           </h1>
 
-          <div className="bg-white rounded-2xl p-4 shadow-lg">
-            <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-              {/* Search Input */}
-              <div className="relative md:col-span-1">
-                <div className="relative">
-                  <input
-                    type="text"
-                    placeholder="Buscar instrumento..."
-                    value={searchTerm}
-                    onChange={(e) => {
-                      setSearchTerm(e.target.value);
-                      setShowResults(e.target.value.length > 0);
-                    }}
-                    onFocus={() => setShowResults(searchTerm.length > 0)}
-                    className="w-full px-4 py-3 pl-10 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent"
-                  />
-                  <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" size={18} />
-                </div>
-                
-                {showResults && filteredProducts.length > 0 && (
-                  <div className="absolute top-full left-0 right-0 mt-2 bg-white rounded-xl shadow-lg border border-gray-100 z-20 max-h-60 overflow-y-auto">
-                    {filteredProducts.map(product => (
-                      <button
-                        key={product.id}
-                        onClick={() => handleProductClick(product.id)}
-                        className="w-full px-4 py-3 text-left hover:bg-gray-50 flex items-center gap-3 border-b border-gray-50 last:border-0"
-                      >
-                        <span className="text-sm text-gray-700">{product.name}</span>
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
+          <form
+            onSubmit={submit}
+            role="search"
+            className="mt-8 grid gap-3 rounded-2xl bg-white p-3 shadow-pop sm:grid-cols-[minmax(0,1fr)_minmax(0,220px)_auto]"
+          >
+            <div className="relative" ref={boxRef}>
+              <label htmlFor="hero-q" className="sr-only">
+                Buscar instrumento
+              </label>
+              <Search className="pointer-events-none absolute top-1/2 left-4 -translate-y-1/2 text-ink-muted" size={18} />
+              <input
+                id="hero-q"
+                type="search"
+                autoComplete="off"
+                placeholder="Guitarra, batería, saxofón…"
+                value={query}
+                onChange={(e) => {
+                  setQuery(e.target.value);
+                  setOpen(true);
+                  setHighlight(-1);
+                }}
+                onFocus={() => setOpen(true)}
+                onKeyDown={onKeyDown}
+                role="combobox"
+                aria-expanded={showList}
+                aria-controls={listId}
+                aria-autocomplete="list"
+                aria-activedescendant={highlight >= 0 ? `${listId}-${highlight}` : undefined}
+                className="field h-12 border-transparent bg-paper pl-11"
+              />
 
-              {/* Start Date */}
-              <div className="relative">
-                <DatePicker
-                  selected={startDate}
-                  onChange={setStartDate}
-                  selectsStart
-                  startDate={startDate}
-                  endDate={endDate}
-                  minDate={new Date()}
-                  placeholderText="Fecha inicio"
-                  className="w-full px-4 py-3 pl-10 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent"
-                  dateFormat="dd/MM/yyyy"
-                />
-                <Calendar className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" size={18} />
-              </div>
-
-              {/* End Date */}
-              <div className="relative">
-                <DatePicker
-                  selected={endDate}
-                  onChange={setEndDate}
-                  selectsEnd
-                  startDate={startDate}
-                  endDate={endDate}
-                  minDate={startDate || new Date()}
-                  placeholderText="Fecha fin"
-                  className="w-full px-4 py-3 pl-10 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent"
-                  dateFormat="dd/MM/yyyy"
-                />
-                <Calendar className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" size={18} />
-              </div>
-
-              {/* Category Select */}
-              <div className="relative">
-                <select
-                  value={selectedCategory}
-                  onChange={(e) => setSelectedCategory(e.target.value)}
-                  className="w-full px-4 py-3 pr-10 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent appearance-none bg-white"
+              {showList && (
+                <ul
+                  id={listId}
+                  role="listbox"
+                  className="absolute inset-x-0 top-full z-20 mt-2 max-h-80 overflow-y-auto rounded-2xl border border-line bg-white p-1.5 shadow-pop"
                 >
-                  <option value="">Categoría</option>
-                  {categories.map(cat => (
-                    <option key={cat.id} value={cat.id}>{cat.name}</option>
+                  {suggestions.map((p, i) => (
+                    <li
+                      key={p.id}
+                      id={`${listId}-${i}`}
+                      role="option"
+                      aria-selected={highlight === i}
+                      onPointerDown={(e) => e.preventDefault()}
+                      onClick={() => navigate(`/producto/${p.id}`)}
+                      onPointerEnter={() => setHighlight(i)}
+                      className={`flex cursor-pointer items-center gap-3 rounded-xl px-2 py-2 text-sm ${
+                        highlight === i ? 'bg-primary-50' : ''
+                      }`}
+                    >
+                      <img src={productCover(p)} alt="" className="size-10 shrink-0 rounded-lg bg-paper object-cover" />
+                      <span className="truncate font-medium">{p.name}</span>
+                    </li>
                   ))}
-                </select>
-                <ChevronDown className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" size={18} />
-              </div>
+                </ul>
+              )}
             </div>
 
-            <button
-              onClick={handleSearch}
-              className="mt-4 w-full md:w-auto px-8 py-3 bg-primary-500 text-white font-semibold rounded-xl hover:bg-primary-600 transition-colors"
-            >
-              Realizar Búsqueda
-            </button>
-          </div>
-        </div>
-      </div>
+            <div className="relative">
+              <label htmlFor="hero-cat" className="sr-only">
+                Categoría
+              </label>
+              <select
+                id="hero-cat"
+                value={category}
+                onChange={(e) => setCategory(e.target.value)}
+                className="field h-12 appearance-none border-transparent bg-paper pr-10"
+              >
+                <option value="">Todas las categorías</option>
+                {categories.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+              <ChevronDown className="pointer-events-none absolute top-1/2 right-4 -translate-y-1/2 text-ink-muted" size={18} />
+            </div>
 
-      {/* Girl Image - Hidden on mobile */}
-      <img
-        src={mujerHome}
-        alt=""
-        className="hidden lg:block absolute right-0 bottom-0 h-full max-h-[320px] object-contain pointer-events-none"
-      />
+            <button type="submit" className="btn-primary h-12 px-7">
+              Buscar
+            </button>
+          </form>
+        </div>
+
+        <img
+          src={mujerHome}
+          alt=""
+          className="pointer-events-none -mb-16 hidden max-h-[360px] w-full self-end object-contain object-bottom lg:block"
+        />
+      </div>
     </section>
   );
 };

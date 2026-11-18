@@ -1,18 +1,15 @@
+import { Link } from 'react-router';
 import logo from '../assets/img_header/logo.png';
 
-const Footer = () => {
-  return (
-    <footer className="bg-gray-50 mt-auto">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-        <div className="flex flex-col items-center gap-4">
-          <img src={logo} alt="Music Rent" className="h-8 w-auto" />
-          <p className="text-gray-500 text-sm">
-            © {new Date().getFullYear()} Copyright. Music Rent
-          </p>
-        </div>
-      </div>
-    </footer>
-  );
-};
+const Footer = () => (
+  <footer className="border-t border-line bg-paper">
+    <div className="mx-auto flex max-w-7xl flex-col items-center gap-4 px-4 py-8 pb-24 sm:flex-row sm:justify-between sm:px-6 sm:pb-8 lg:px-8">
+      <Link to="/" aria-label="Music Rent, ir al inicio">
+        <img src={logo} alt="" className="h-8 w-auto" />
+      </Link>
+      <p className="text-sm text-ink-muted">© {new Date().getFullYear()} Music Rent. Todos los derechos reservados.</p>
+    </div>
+  </footer>
+);
 
 export default Footer;

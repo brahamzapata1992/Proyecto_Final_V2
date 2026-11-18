@@ -1,14 +1,20 @@
 import { MessageCircle } from 'lucide-react';
+import { whatsappLink } from '../config/api';
 
+// Solo aparece si VITE_WHATSAPP_NUMBER está configurado.
 const WhatsAppButton = () => {
+  const href = whatsappLink('Hola, quiero información sobre el alquiler de un instrumento.');
+  if (!href) return null;
+
   return (
     <a
-      href="https://wa.me/1234567890"
+      href={href}
       target="_blank"
       rel="noopener noreferrer"
-      className="fixed bottom-6 right-6 w-14 h-14 bg-green-500 hover:bg-green-600 rounded-full flex items-center justify-center shadow-lg transition-all hover:scale-110 z-50"
+      aria-label="Escríbenos por WhatsApp"
+      className="fixed right-4 bottom-[max(1rem,env(safe-area-inset-bottom))] z-30 inline-flex size-14 items-center justify-center rounded-full bg-[#1f9e55] text-white shadow-pop transition-[transform,background-color] hover:scale-105 hover:bg-[#188a49] active:scale-95 sm:right-6 sm:bottom-6"
     >
-      <MessageCircle size={28} className="text-white" />
+      <MessageCircle size={26} aria-hidden="true" />
     </a>
   );
 };

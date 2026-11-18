@@ -1,21 +1,12 @@
-const ProductCardSkeleton = () => {
-  return (
-    <div className="bg-white rounded-2xl shadow-sm overflow-hidden animate-pulse">
-      <div className="aspect-square bg-gray-200" />
-      <div className="p-4">
-        <div className="flex justify-between items-start">
-          <div className="flex-1">
-            <div className="h-5 bg-gray-200 rounded w-3/4 mb-2" />
-            <div className="h-4 bg-gray-200 rounded w-1/2" />
-          </div>
-          <div className="w-10 h-10 bg-gray-200 rounded-full" />
-        </div>
-        <div className="mt-3">
-          <div className="h-6 bg-gray-200 rounded w-1/3" />
-        </div>
-      </div>
+const ProductCardSkeleton = () => (
+  <div className="overflow-hidden rounded-2xl bg-white shadow-card" aria-hidden="true">
+    <div className="skeleton aspect-square rounded-none" />
+    <div className="space-y-2 p-4">
+      <div className="skeleton h-3 w-1/3" />
+      <div className="skeleton h-4 w-4/5" />
+      <div className="skeleton mt-4 h-5 w-2/5" />
     </div>
-  );
-};
+  </div>
+);
 
 export default ProductCardSkeleton;

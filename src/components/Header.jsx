@@ -1,164 +1,194 @@
-import { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
-import { Menu, X, User, LogOut, Settings } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Link, NavLink, useLocation, useNavigate } from 'react-router';
+import { ChevronDown, Heart, LayoutDashboard, LogOut, Menu, User, X } from 'lucide-react';
 import { useApp } from '../context/AppContext';
+import useDismiss from '../hooks/useDismiss';
 import logo from '../assets/img_header/logo.png';
 
+const Avatar = ({ name, size = 'size-8' }) => (
+  <span
+    aria-hidden="true"
+    className={`${size} inline-flex shrink-0 items-center justify-center rounded-full bg-primary-500 text-sm font-semibold text-ink`}
+  >
+    {name?.charAt(0).toUpperCase() || 'U'}
+  </span>
+);
+
+const menuItem =
+  'flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium text-ink-soft transition-colors hover:bg-paper hover:text-ink';
+
 const Header = () => {
-  const { user, logout } = useApp();
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const { user, isAdmin, logout, favorites } = useApp();
+  const [mobileOpen, setMobileOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
+  const [scrolled, setScrolled] = useState(false);
+  const userMenuRef = useRef(null);
   const navigate = useNavigate();
+  const { pathname } = useLocation();
+
+  const closeUserMenu = useCallback(() => setUserMenuOpen(false), []);
+  useDismiss(userMenuRef, userMenuOpen, closeUserMenu);
+
+  // Cierra los menús al navegar
+  const [lastPath, setLastPath] = useState(pathname);
+  if (pathname !== lastPath) {
+    setLastPath(pathname);
+    setMobileOpen(false);
+    setUserMenuOpen(false);
+  }
+
+  useEffect(() => {
+    const onScroll = () => setScrolled(window.scrollY > 8);
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
+
+  useEffect(() => {
+    document.documentElement.style.overflow = mobileOpen ? 'hidden' : '';
+  }, [mobileOpen]);
 
   const handleLogout = () => {
     logout();
     navigate('/');
-    setUserMenuOpen(false);
   };
 
   return (
-    <header className="fixed top-0 left-0 right-0 bg-white shadow-sm z-50">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="flex justify-between items-center h-20">
-          {/* Logo */}
-          <Link to="/" className="flex items-center gap-3">
-            <img src={logo} alt="Music Rent" className="h-10 w-auto" />
-            <span className="hidden sm:block text-sm text-gray-500">
-              Encuentra tu nota perfecta con un solo clic
-            </span>
-          </Link>
+    <header
+      className={`fixed inset-x-0 top-0 z-40 bg-white/95 backdrop-blur-sm transition-shadow duration-300 ${
+        scrolled || mobileOpen ? 'shadow-[0_1px_0_var(--color-line),0_8px_24px_-16px_rgb(31_26_20/0.18)]' : ''
+      }`}
+    >
+      <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-4 px-4 sm:px-6 md:h-20 lg:px-8">
+        <Link to="/" className="flex min-w-0 items-center gap-3" aria-label="Music Rent, ir al inicio">
+          <img src={logo} alt="" className="h-8 w-auto md:h-10" />
+          <span className="hidden truncate border-l border-line pl-3 text-sm text-ink-muted lg:block">
+            Encuentra tu nota perfecta con un solo clic
+          </span>
+        </Link>
 
-          {/* Desktop Navigation */}
-          <nav className="hidden md:flex items-center gap-4">
-            {user ? (
-              <div className="relative">
-                <button
-                  onClick={() => setUserMenuOpen(!userMenuOpen)}
-                  className="flex items-center gap-2 px-4 py-2 rounded-full bg-primary-50 hover:bg-primary-100 transition-colors"
+        {/* Escritorio */}
+        <nav className="hidden items-center gap-2 md:flex" aria-label="Cuenta">
+          {user ? (
+            <div className="relative" ref={userMenuRef}>
+              <button
+                type="button"
+                onClick={() => setUserMenuOpen((v) => !v)}
+                aria-expanded={userMenuOpen}
+                aria-haspopup="menu"
+                className="flex items-center gap-2 rounded-full py-1 pr-3 pl-1 transition-colors hover:bg-paper"
+              >
+                <Avatar name={user.name} />
+                <span className="max-w-40 truncate text-sm font-medium">{user.name}</span>
+                <ChevronDown
+                  size={16}
+                  className={`text-ink-muted transition-transform duration-200 ${userMenuOpen ? 'rotate-180' : ''}`}
+                />
+              </button>
+
+              {userMenuOpen && (
+                <div
+                  role="menu"
+                  className="absolute right-0 mt-2 w-64 origin-top-right rounded-2xl border border-line bg-white p-2 shadow-pop motion-safe:animate-[menu-in_180ms_var(--ease-out-expo)]"
                 >
-                  <div className="w-8 h-8 rounded-full bg-primary-500 text-white flex items-center justify-center text-sm font-semibold">
-                    {user.name?.charAt(0).toUpperCase() || 'U'}
+                  <div className="mb-1 border-b border-line px-3 pt-2 pb-3">
+                    <p className="truncate text-sm font-semibold">
+                      {user.name} {user.lastName}
+                    </p>
+                    <p className="truncate text-xs text-ink-muted">{user.email}</p>
                   </div>
-                  <span className="text-gray-700 font-medium">{user.name || 'Usuario'}</span>
-                </button>
-                
-                {userMenuOpen && (
-                  <div className="absolute right-0 mt-2 w-48 bg-white rounded-xl shadow-lg py-2 border border-gray-100">
-                    {user.role?.toUpperCase() === 'ADMIN' && (
-                      <Link
-                        to="/admin"
-                        onClick={() => setUserMenuOpen(false)}
-                        className="flex items-center gap-2 px-4 py-2 text-gray-700 hover:bg-gray-50"
-                      >
-                        <Settings size={18} />
-                        Panel Admin
-                      </Link>
-                    )}
-                    <Link
-                      to="/perfil"
-                      onClick={() => setUserMenuOpen(false)}
-                      className="flex items-center gap-2 px-4 py-2 text-gray-700 hover:bg-gray-50"
-                    >
-                      <User size={18} />
-                      Mi Perfil
+                  {isAdmin && (
+                    <Link to="/admin" role="menuitem" className={menuItem}>
+                      <LayoutDashboard size={18} /> Panel de administración
                     </Link>
-                    <button
-                      onClick={handleLogout}
-                      className="flex items-center gap-2 px-4 py-2 text-red-600 hover:bg-red-50 w-full"
-                    >
-                      <LogOut size={18} />
-                      Cerrar Sesión
-                    </button>
-                  </div>
-                )}
-              </div>
-            ) : (
-              <>
-                <Link
-                  to="/login"
-                  className="px-5 py-2 text-gray-700 hover:text-primary-500 font-medium transition-colors"
-                >
-                  Iniciar Sesión
-                </Link>
-                <Link
-                  to="/registro"
-                  className="px-5 py-2 bg-primary-500 text-white rounded-full hover:bg-primary-600 font-medium transition-colors"
-                >
-                  Crear Cuenta
-                </Link>
-              </>
-            )}
-          </nav>
+                  )}
+                  <Link to="/perfil" role="menuitem" className={menuItem}>
+                    <User size={18} /> Mi perfil
+                  </Link>
+                  <Link to="/perfil?tab=favoritos" role="menuitem" className={menuItem}>
+                    <Heart size={18} /> Favoritos
+                    {favorites.length > 0 && (
+                      <span className="ml-auto rounded-full bg-paper px-2 text-xs tabular-nums text-ink-muted">
+                        {favorites.length}
+                      </span>
+                    )}
+                  </Link>
+                  <button type="button" role="menuitem" onClick={handleLogout} className={`${menuItem} text-red-700 hover:bg-red-50 hover:text-red-700`}>
+                    <LogOut size={18} /> Cerrar sesión
+                  </button>
+                </div>
+              )}
+            </div>
+          ) : (
+            <>
+              <NavLink to="/login" className="btn-ghost">
+                Iniciar sesión
+              </NavLink>
+              <NavLink to="/registro" className="btn-primary rounded-full">
+                Crear cuenta
+              </NavLink>
+            </>
+          )}
+        </nav>
 
-          {/* Mobile menu button */}
-          <button
-            onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-            className="md:hidden p-2 rounded-lg hover:bg-gray-100"
-          >
-            {mobileMenuOpen ? <X size={24} /> : <Menu size={24} />}
-          </button>
-        </div>
+        {/* Móvil */}
+        <button
+          type="button"
+          onClick={() => setMobileOpen((v) => !v)}
+          className="icon-btn -mr-2 md:hidden"
+          aria-expanded={mobileOpen}
+          aria-controls="mobile-menu"
+          aria-label={mobileOpen ? 'Cerrar menú' : 'Abrir menú'}
+        >
+          {mobileOpen ? <X size={24} /> : <Menu size={24} />}
+        </button>
       </div>
 
-      {/* Mobile Menu */}
-      {mobileMenuOpen && (
-        <div className="md:hidden bg-white border-t border-gray-100">
-          <div className="px-4 py-4 space-y-3">
-            {user ? (
-              <>
-                <div className="flex items-center gap-3 px-4 py-3 bg-gray-50 rounded-xl">
-                  <div className="w-10 h-10 rounded-full bg-primary-500 text-white flex items-center justify-center font-semibold">
-                    {user.name?.charAt(0).toUpperCase() || 'U'}
-                  </div>
-                  <span className="text-gray-700 font-medium">{user.name || 'Usuario'}</span>
+      {mobileOpen && (
+        <div
+          id="mobile-menu"
+          className="h-[calc(100dvh-4rem)] overflow-y-auto border-t border-line bg-white px-4 pt-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] md:hidden"
+        >
+          {user ? (
+            <div className="space-y-1">
+              <div className="mb-3 flex items-center gap-3 rounded-2xl bg-paper p-4">
+                <Avatar name={user.name} size="size-11" />
+                <div className="min-w-0">
+                  <p className="truncate font-semibold">
+                    {user.name} {user.lastName}
+                  </p>
+                  <p className="truncate text-sm text-ink-muted">{user.email}</p>
                 </div>
-                {user.role?.toUpperCase() === 'ADMIN' && (
-                  <Link
-                    to="/admin"
-                    onClick={() => setMobileMenuOpen(false)}
-                    className="block px-4 py-3 text-gray-700 hover:bg-gray-50 rounded-xl"
-                  >
-                    Panel Admin
-                  </Link>
-                )}
-                <Link
-                  to="/perfil"
-                  onClick={() => setMobileMenuOpen(false)}
-                  className="block px-4 py-3 text-gray-700 hover:bg-gray-50 rounded-xl"
-                >
-                  Mi Perfil
+              </div>
+              {isAdmin && (
+                <Link to="/admin" className={`${menuItem} text-base`}>
+                  <LayoutDashboard size={20} /> Panel de administración
                 </Link>
-                <button
-                  onClick={() => {
-                    handleLogout();
-                    setMobileMenuOpen(false);
-                  }}
-                  className="block w-full text-left px-4 py-3 text-red-600 hover:bg-red-50 rounded-xl"
-                >
-                  Cerrar Sesión
-                </button>
-              </>
-            ) : (
-              <>
-                <Link
-                  to="/login"
-                  onClick={() => setMobileMenuOpen(false)}
-                  className="block px-4 py-3 text-gray-700 hover:bg-gray-50 rounded-xl text-center"
-                >
-                  Iniciar Sesión
-                </Link>
-                <Link
-                  to="/registro"
-                  onClick={() => setMobileMenuOpen(false)}
-                  className="block px-4 py-3 bg-primary-500 text-white rounded-xl text-center font-medium"
-                >
-                  Crear Cuenta
-                </Link>
-              </>
-            )}
-          </div>
+              )}
+              <Link to="/perfil" className={`${menuItem} text-base`}>
+                <User size={20} /> Mi perfil
+              </Link>
+              <Link to="/perfil?tab=favoritos" className={`${menuItem} text-base`}>
+                <Heart size={20} /> Favoritos
+              </Link>
+              <button type="button" onClick={handleLogout} className={`${menuItem} text-base text-red-700 hover:bg-red-50`}>
+                <LogOut size={20} /> Cerrar sesión
+              </button>
+            </div>
+          ) : (
+            <div className="grid gap-3">
+              <p className="mb-2 text-sm text-ink-muted">Encuentra tu nota perfecta con un solo clic</p>
+              <Link to="/registro" className="btn-primary h-12 text-base">
+                Crear cuenta
+              </Link>
+              <Link to="/login" className="btn-secondary h-12 text-base">
+                Iniciar sesión
+              </Link>
+            </div>
+          )}
         </div>
       )}
+      <style>{`@keyframes menu-in { from { opacity: 0; transform: translateY(-6px) scale(.97); } }`}</style>
     </header>
   );
 };

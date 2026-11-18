@@ -1,189 +1,163 @@
 import { useState } from 'react';
-import { Search, Trash2, Plus, X } from 'lucide-react';
+import { LoaderCircle, Plus, Trash2 } from 'lucide-react';
+import { toast } from 'sonner';
 import { useApp } from '../../context/AppContext';
-import { getBase64ImageSrc } from '../../config/api';
+import { PLACEHOLDER_IMG, base64ToSrc } from '../../config/api';
+import Modal from '../../components/Modal';
+import { ConfirmDialog, EmptyRow, ImagePicker, PageHeader, SearchInput, SkeletonRows, Table } from './ui';
+
+const emptyForm = { name: '', description: '' };
 
 const AdminCategories = () => {
-  const { categories, createCategory, deleteCategory, API_URL } = useApp();
+  const { categories, catalogStatus, products, createCategory, deleteCategory } = useApp();
   const [search, setSearch] = useState('');
-  const [showModal, setShowModal] = useState(false);
-  const [newCategory, setNewCategory] = useState({ name: '', description: '' });
-  const [imageFile, setImageFile] = useState(null);
-  const [loading, setLoading] = useState(false);
+  const [open, setOpen] = useState(false);
+  const [form, setForm] = useState(emptyForm);
+  const [files, setFiles] = useState([]);
+  const [saving, setSaving] = useState(false);
+  const [toDelete, setToDelete] = useState(null);
+
+  const countFor = (id) => products.filter((p) => String(p.categoryId) === String(id)).length;
+  const filtered = categories.filter((c) => c.name?.toLowerCase().includes(search.toLowerCase()));
 
   const handleCreate = async (e) => {
     e.preventDefault();
-    setLoading(true);
-    
-    const formData = new FormData();
-    formData.append('name', newCategory.name);
-    formData.append('description', newCategory.description);
-    if (imageFile) {
-      formData.append('img', imageFile);
+    if (!files.length) {
+      toast.error('Elige una imagen para la categoría.');
+      return;
     }
-
-    const result = await createCategory(formData);
-    
-    if (result.success) {
-      setShowModal(false);
-      setNewCategory({ name: '', description: '' });
-      setImageFile(null);
+    setSaving(true);
+    const data = new FormData();
+    data.append('name', form.name.trim());
+    data.append('description', form.description.trim());
+    data.append('img', files[0]);
+    try {
+      await createCategory(data);
+      toast.success('Categoría creada');
+      setOpen(false);
+      setForm(emptyForm);
+      setFiles([]);
+    } catch (error) {
+      toast.error(error.message);
+    } finally {
+      setSaving(false);
     }
-    setLoading(false);
   };
-
-  const handleDelete = async (categoryId) => {
-    if (!confirm('¿Estás seguro de eliminar esta categoría?')) return;
-    await deleteCategory(categoryId);
-  };
-
-  const filteredCategories = categories.filter(cat =>
-    cat.name?.toLowerCase().includes(search.toLowerCase())
-  );
 
   return (
     <div>
-      <h1 className="text-2xl font-bold text-gray-800 mb-2">Administrar Categorías</h1>
-      <p className="text-gray-600 mb-6">Permite añadir y eliminar categorías de productos</p>
+      <PageHeader
+        title="Categorías"
+        description="Organiza el catálogo. Solo se pueden eliminar categorías sin productos."
+        action={
+          <button type="button" onClick={() => setOpen(true)} className="btn-primary">
+            <Plus size={18} /> Nueva categoría
+          </button>
+        }
+      />
+      <SearchInput value={search} onChange={setSearch} placeholder="Buscar categoría" />
 
-      {/* Actions */}
-      <div className="flex flex-wrap items-center gap-4 mb-6">
-        <div className="relative flex-1 max-w-md">
-          <input
-            type="text"
-            placeholder="Buscar categoría..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="w-full px-4 py-3 pl-10 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-500"
-          />
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" size={18} />
-        </div>
-        <button
-          onClick={() => setShowModal(true)}
-          className="flex items-center gap-2 px-5 py-3 bg-primary-500 text-white font-semibold rounded-xl hover:bg-primary-600 transition-colors"
-        >
-          <Plus size={20} />
-          Agregar categoría
-        </button>
-      </div>
-
-      {/* Table */}
-      <div className="bg-white rounded-2xl shadow-sm overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full">
-            <thead>
-              <tr className="bg-primary-50">
-                <th className="px-6 py-4 text-left text-sm font-semibold text-gray-700">Imagen</th>
-                <th className="px-6 py-4 text-left text-sm font-semibold text-gray-700">ID</th>
-                <th className="px-6 py-4 text-left text-sm font-semibold text-gray-700">Nombre</th>
-                <th className="px-6 py-4 text-left text-sm font-semibold text-gray-700">Descripción</th>
-                <th className="px-6 py-4 text-left text-sm font-semibold text-gray-700">Acción</th>
+      <Table head={['Categoría', 'Descripción', 'Productos', '']}>
+        {catalogStatus === 'loading' ? (
+          <SkeletonRows cols={4} />
+        ) : filtered.length === 0 ? (
+          <EmptyRow cols={4}>{categories.length ? 'Ninguna categoría coincide con la búsqueda.' : 'Aún no hay categorías.'}</EmptyRow>
+        ) : (
+          filtered.map((c) => {
+            const count = countFor(c.id);
+            return (
+              <tr key={c.id} className="hover:bg-paper/60">
+                <td className="px-4 py-3">
+                  <div className="flex items-center gap-3">
+                    <img
+                      src={base64ToSrc(c.img) || PLACEHOLDER_IMG}
+                      alt=""
+                      className="size-11 shrink-0 rounded-lg bg-paper object-contain p-1"
+                    />
+                    <span className="font-medium">{c.name}</span>
+                  </div>
+                </td>
+                <td className="max-w-sm px-4 py-3 text-ink-soft">
+                  <span className="line-clamp-2">{c.description || '—'}</span>
+                </td>
+                <td className="px-4 py-3 tabular-nums text-ink-soft">{count}</td>
+                <td className="px-4 py-3 text-right">
+                  <button
+                    type="button"
+                    onClick={() => setToDelete(c)}
+                    disabled={count > 0}
+                    title={count > 0 ? 'Tiene productos asociados' : undefined}
+                    className="icon-btn hover:bg-red-50 hover:text-red-700 disabled:opacity-30"
+                    aria-label={`Eliminar ${c.name}`}
+                  >
+                    <Trash2 size={18} />
+                  </button>
+                </td>
               </tr>
-            </thead>
-            <tbody className="divide-y divide-gray-100">
-              {filteredCategories.length === 0 ? (
-                <tr>
-                  <td colSpan={5} className="px-6 py-12 text-center text-gray-500">
-                    No se encontraron categorías
-                  </td>
-                </tr>
-              ) : (
-                filteredCategories.map(category => {
-                  // Handle base64 img data from API (could be SVG, PNG or JPEG)
-                  const getCategoryImage = () => {
-                    if (category.img) {
-                      return getBase64ImageSrc(category.img);
-                    }
-                    if (category.urlImg) {
-                      return `${API_URL}${category.urlImg}`;
-                    }
-                    return '/placeholder-category.png';
-                  };
-                  
-                  return (
-                  <tr key={category.id} className="hover:bg-gray-50">
-                    <td className="px-6 py-4">
-                      <img
-                        src={getCategoryImage()}
-                        alt={category.name}
-                        className="w-12 h-12 object-cover rounded-lg bg-gray-100"
-                        onError={(e) => { e.target.src = '/placeholder-category.png'; }}
-                      />
-                    </td>
-                    <td className="px-6 py-4 text-gray-500 font-mono text-sm">{category.id}</td>
-                    <td className="px-6 py-4 font-medium text-gray-800">{category.name}</td>
-                    <td className="px-6 py-4 text-gray-600 max-w-xs truncate">{category.description}</td>
-                    <td className="px-6 py-4">
-                      <button
-                        onClick={() => handleDelete(category.id)}
-                        className="p-2 text-red-500 hover:bg-red-50 rounded-lg transition-colors"
-                      >
-                        <Trash2 size={18} />
-                      </button>
-                    </td>
-                  </tr>
-                )})
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
+            );
+          })
+        )}
+      </Table>
 
-      {/* Modal */}
-      {showModal && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
-          <div className="bg-white rounded-2xl w-full max-w-md p-6 relative">
-            <button
-              onClick={() => setShowModal(false)}
-              className="absolute top-4 right-4 p-2 hover:bg-gray-100 rounded-full"
-            >
-              <X size={20} />
-            </button>
-
-            <h2 className="text-xl font-bold text-gray-800 mb-6">Nueva Categoría</h2>
-
-            <form onSubmit={handleCreate} className="space-y-4">
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">Nombre</label>
-                <input
-                  type="text"
-                  required
-                  value={newCategory.name}
-                  onChange={(e) => setNewCategory({ ...newCategory, name: e.target.value })}
-                  className="w-full px-4 py-3 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-500"
-                  placeholder="Ej: Cuerdas"
-                />
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">Descripción</label>
-                <textarea
-                  value={newCategory.description}
-                  onChange={(e) => setNewCategory({ ...newCategory, description: e.target.value })}
-                  className="w-full px-4 py-3 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-500 resize-none"
-                  rows={3}
-                  placeholder="Descripción de la categoría"
-                />
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">Imagen</label>
-                <input
-                  type="file"
-                  accept="image/*"
-                  onChange={(e) => setImageFile(e.target.files[0])}
-                  className="w-full px-4 py-3 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-500"
-                />
-              </div>
-              <button
-                type="submit"
-                disabled={loading}
-                className="w-full py-3 bg-primary-500 text-white font-semibold rounded-xl hover:bg-primary-600 disabled:bg-gray-300 transition-colors"
-              >
-                {loading ? 'Creando...' : 'Crear Categoría'}
-              </button>
-            </form>
+      <Modal open={open} onClose={() => !saving && setOpen(false)} title="Nueva categoría">
+        <form onSubmit={handleCreate} className="space-y-5">
+          <div>
+            <label htmlFor="cat-name" className="label">
+              Nombre
+            </label>
+            <input
+              id="cat-name"
+              required
+              value={form.name}
+              onChange={(e) => setForm({ ...form, name: e.target.value })}
+              className="field"
+              placeholder="Ej. Cuerdas"
+            />
           </div>
-        </div>
-      )}
+          <div>
+            <label htmlFor="cat-desc" className="label">
+              Descripción
+            </label>
+            <textarea
+              id="cat-desc"
+              required
+              rows={3}
+              value={form.description}
+              onChange={(e) => setForm({ ...form, description: e.target.value })}
+              className="field py-3"
+            />
+          </div>
+          <div>
+            <p className="label">Imagen</p>
+            <ImagePicker id="cat-img" files={files} onChange={setFiles} hint="PNG o SVG con fondo transparente se ven mejor." />
+          </div>
+          <div className="flex flex-col-reverse gap-3 pt-2 sm:flex-row sm:justify-end">
+            <button type="button" onClick={() => setOpen(false)} disabled={saving} className="btn-secondary">
+              Cancelar
+            </button>
+            <button type="submit" disabled={saving} className="btn-primary">
+              {saving && <LoaderCircle size={16} className="animate-spin" />}
+              Crear categoría
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      <ConfirmDialog
+        open={Boolean(toDelete)}
+        title="Eliminar categoría"
+        message={toDelete && `Se eliminará “${toDelete.name}”. Esta acción no se puede deshacer.`}
+        confirmLabel="Eliminar"
+        onClose={() => setToDelete(null)}
+        onConfirm={async () => {
+          try {
+            await deleteCategory(toDelete.id);
+            toast.success('Categoría eliminada');
+          } catch (error) {
+            toast.error(error.message);
+          }
+        }}
+      />
     </div>
   );
 };

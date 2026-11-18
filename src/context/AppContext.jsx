@@ -1,487 +1,253 @@
-import { createContext, useContext, useState, useEffect } from 'react';
-import API_URL from '../config/api';
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { apiRequest } from '../config/api';
 
-const AppContext = createContext();
+const AppContext = createContext(null);
 
 export const useApp = () => {
   const context = useContext(AppContext);
-  if (!context) {
-    throw new Error('useApp must be used within AppProvider');
-  }
+  if (!context) throw new Error('useApp debe usarse dentro de AppProvider');
   return context;
 };
 
-export const AppProvider = ({ children }) => {
-  const [user, setUser] = useState(() => {
-    const saved = localStorage.getItem('user');
-    if (saved) {
-      const userData = JSON.parse(saved);
-      // Normalize role to uppercase for consistency
-      if (userData.role) {
-        userData.role = userData.role.toUpperCase();
-      }
-      return userData;
-    }
+const readStorage = (key) => {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
     return null;
-  });
-  const [token, setToken] = useState(localStorage.getItem('token'));
+  }
+};
+
+const writeStorage = (key, value) => {
+  try {
+    if (value == null) localStorage.removeItem(key);
+    else localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    /* almacenamiento no disponible (modo privado) */
+  }
+};
+
+const getCatalog = () => Promise.all([apiRequest('/api/admin/products'), apiRequest('/api/admin/list')]);
+
+export const AppProvider = ({ children }) => {
+  const [user, setUser] = useState(() => readStorage('mr.user'));
+  const [token, setToken] = useState(() => readStorage('mr.token'));
   const [products, setProducts] = useState([]);
   const [categories, setCategories] = useState([]);
-  const [features, setFeatures] = useState([]);
-  const [loading, setLoading] = useState(false);
+  const [catalogStatus, setCatalogStatus] = useState('loading'); // loading | ready | error
   const [favorites, setFavorites] = useState([]);
 
-  // Fetch products from API
-  const fetchProducts = async () => {
-    setLoading(true);
-    try {
-      const res = await fetch(`${API_URL}/api/admin/products`);
-      if (res.ok) {
-        const data = await res.json();
-        setProducts(data);
-      } else {
-        console.error('Error fetching products:', res.status);
-        setProducts([]);
-      }
-    } catch (error) {
-      console.error('Error fetching products:', error);
-      setProducts([]);
-    } finally {
-      setLoading(false);
-    }
+  const isAdmin = user?.role === 'ADMIN';
+
+  // ===== Catálogo =====
+  const fetchProducts = useCallback(async () => {
+    const { data } = await apiRequest('/api/admin/products');
+    setProducts(Array.isArray(data) ? data : []);
+  }, []);
+
+  const fetchCategories = useCallback(async () => {
+    const { data } = await apiRequest('/api/admin/list');
+    setCategories(Array.isArray(data) ? data : []);
+  }, []);
+
+  const applyCatalog = useCallback((promise) => {
+    promise.then(
+      ([p, c]) => {
+        setProducts(Array.isArray(p.data) ? p.data : []);
+        setCategories(Array.isArray(c.data) ? c.data : []);
+        setCatalogStatus('ready');
+      },
+      () => setCatalogStatus('error'),
+    );
+  }, []);
+
+  // Reintento manual desde la UI
+  const loadCatalog = () => {
+    setCatalogStatus('loading');
+    applyCatalog(getCatalog());
   };
 
-  // Fetch single product by ID
-  const fetchProductById = async (id) => {
-    try {
-      const res = await fetch(`${API_URL}/api/admin/products/${id}`);
-      if (res.ok) {
-        return await res.json();
-      }
-      return null;
-    } catch (error) {
-      console.error('Error fetching product:', error);
-      return null;
-    }
-  };
+  const fetchProductById = useCallback(async (id) => {
+    const { data } = await apiRequest(`/api/admin/products/${id}`);
+    return data;
+  }, []);
 
-  // Fetch products by category
-  const fetchProductsByCategory = async (categoryId) => {
-    try {
-      const res = await fetch(`${API_URL}/api/admin/products/byCategories?categoryIds=${categoryId}`);
-      if (res.ok) {
-        return await res.json();
-      }
-      return [];
-    } catch (error) {
-      console.error('Error fetching products by category:', error);
-      return [];
-    }
-  };
+  const fetchProductFeatures = useCallback(async (id) => {
+    const { data } = await apiRequest(`/api/admin/products/${id}/features`);
+    return Array.isArray(data) ? data : [];
+  }, []);
 
-  // Fetch categories from API
-  const fetchCategories = async () => {
-    try {
-      const res = await fetch(`${API_URL}/api/admin/list`);
-      if (res.ok) {
-        const data = await res.json();
-        setCategories(data);
-      } else {
-        console.error('Error fetching categories:', res.status);
-        setCategories([]);
-      }
-    } catch (error) {
-      console.error('Error fetching categories:', error);
-      setCategories([]);
-    }
-  };
+  // ===== Reseñas =====
+  const fetchReviews = useCallback(async (productId) => {
+    const { data } = await apiRequest(`/api/customer/review/listar/${productId}`);
+    return Array.isArray(data) ? data : [];
+  }, []);
 
-  // Fetch features from API
-  const fetchFeatures = async () => {
-    try {
-      const res = await fetch(`${API_URL}/api/admin/features/list`);
-      if (res.ok) {
-        const data = await res.json();
-        setFeatures(data);
-      }
-    } catch (error) {
-      console.error('Error fetching features:', error);
-    }
-  };
+  const createReview = useCallback(
+    async (productId, { rating, description }) => {
+      const { data } = await apiRequest(
+        `/api/customer/review/create?userId=${user.userId}&productId=${productId}`,
+        { method: 'POST', body: { rating, description }, token },
+      );
+      return data;
+    },
+    [user, token],
+  );
 
-  // Login - POST /users/authenticate
+  // ===== Sesión =====
+  // El backend devuelve los datos del usuario en el cuerpo y el JWT en el header Authorization.
   const login = async (email, password) => {
+    const { data, headers } = await apiRequest('/users/authenticate', {
+      method: 'POST',
+      body: { username: email, password },
+    });
+    const jwt = (headers.get('Authorization') || '').replace(/^Bearer\s*/i, '') || null;
+    const userData = {
+      userId: data.userId,
+      email: data.email,
+      name: data.name,
+      lastName: data.lastName,
+      role: String(data.role || 'CUSTOMER').toUpperCase(),
+    };
+    setUser(userData);
+    setToken(jwt);
+    writeStorage('mr.user', userData);
+    writeStorage('mr.token', jwt);
+    return userData;
+  };
+
+  const register = async ({ name, lastName, email, password }) => {
     try {
-      const res = await fetch(`${API_URL}/users/authenticate`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username: email, password }),
-      });
-      const data = await res.json();
-      if (res.ok) {
-        // userRole from API comes as "ADMIN" or "CUSTOMER" - normalize to uppercase
-        const normalizedRole = data.userRole?.toUpperCase() || 'CUSTOMER';
-        const userData = {
-          userId: data.userId,
-          email: data.username,
-          name: data.name,
-          lastName: data.lastName,
-          role: normalizedRole,
-        };
-        setToken(data.token);
-        setUser(userData);
-        localStorage.setItem('token', data.token);
-        localStorage.setItem('user', JSON.stringify(userData));
-        // Fetch user favorites after login
-        fetchUserFavorites(data.userId);
-        return { success: true, user: userData };
-      }
-      return { success: false, message: data.message || 'Credenciales incorrectas' };
+      await apiRequest('/users/sign-up', { method: 'POST', body: { name, lastName, email, password } });
     } catch (error) {
-      console.error('Login error:', error);
-      return { success: false, message: 'Error de conexión con el servidor' };
+      if (error.status === 406) error.message = 'Ya existe una cuenta con ese correo. Inicia sesión o usa otro correo.';
+      throw error;
     }
   };
 
-  // Register - POST /users/sign-up
-  const register = async (userData) => {
-    try {
-      const res = await fetch(`${API_URL}/users/sign-up`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          email: userData.email,
-          password: userData.password,
-          name: userData.name,
-          lastName: userData.surname,
-        }),
-      });
-      const data = await res.json();
-      if (res.ok) {
-        return { success: true };
-      }
-      return { success: false, message: data.message || 'Error al registrar' };
-    } catch (error) {
-      console.error('Register error:', error);
-      return { success: false, message: 'Error de conexión con el servidor' };
-    }
-  };
-
-  // Logout
   const logout = () => {
-    setToken(null);
     setUser(null);
+    setToken(null);
     setFavorites([]);
-    localStorage.removeItem('token');
-    localStorage.removeItem('user');
+    writeStorage('mr.user', null);
+    writeStorage('mr.token', null);
   };
 
-  // Fetch user favorites
-  const fetchUserFavorites = async (userId) => {
-    if (!userId) return;
-    try {
-      const res = await fetch(`${API_URL}/api/favorites/${userId}`);
-      if (res.ok) {
-        const data = await res.json();
-        setFavorites(data.map(fav => fav.productId || fav.id));
-      }
-    } catch (error) {
-      console.error('Error fetching favorites:', error);
-    }
-  };
-
-  // Toggle favorite - POST/DELETE /api/favorites/{userId}/{productId}
-  const toggleFavorite = async (productId) => {
-    if (!user?.userId) return;
-    
-    const isFav = favorites.includes(productId);
-    const method = isFav ? 'DELETE' : 'POST';
-    
-    // Optimistic update
-    if (isFav) {
-      setFavorites(prev => prev.filter(id => id !== productId));
-    } else {
-      setFavorites(prev => [...prev, productId]);
-    }
-    
-    try {
-      const res = await fetch(`${API_URL}/api/favorites/${user.userId}/${productId}`, {
-        method,
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token && { Authorization: `Bearer ${token}` }),
-        },
-      });
-      
-      // If API fails, revert the optimistic update
-      if (!res.ok) {
-        console.error('Error toggling favorite:', res.status);
-        // Revert
-        if (isFav) {
-          setFavorites(prev => [...prev, productId]);
-        } else {
-          setFavorites(prev => prev.filter(id => id !== productId));
-        }
-      }
-    } catch (error) {
-      console.error('Error toggling favorite:', error);
-      // Revert on network error
-      if (isFav) {
-        setFavorites(prev => [...prev, productId]);
-      } else {
-        setFavorites(prev => prev.filter(id => id !== productId));
-      }
-    }
-  };
-
-  // Check if product is favorite
+  // ===== Favoritos =====
   const isFavorite = (productId) => favorites.includes(productId);
 
-  // Create reservation - POST /api/customer/reservation/create
-  const createReservation = async (reservationData) => {
+  const toggleFavorite = async (productId) => {
+    const wasFavorite = favorites.includes(productId);
+    setFavorites((prev) => (wasFavorite ? prev.filter((id) => id !== productId) : [...prev, productId]));
     try {
-      const res = await fetch(`${API_URL}/api/customer/reservation/create`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token && { Authorization: `Bearer ${token}` }),
-        },
-        body: JSON.stringify(reservationData),
+      await apiRequest(`/api/favorites/${user.userId}/${productId}`, {
+        method: wasFavorite ? 'DELETE' : 'POST',
+        token,
       });
-      
-      if (res.ok) {
-        const data = await res.json();
-        return { success: true, data };
-      }
-      const error = await res.json();
-      return { success: false, message: error.message || 'Error al crear reserva', status: res.status };
+      return !wasFavorite;
     } catch (error) {
-      console.error('Error creating reservation:', error);
-      return { success: false, message: 'Error de conexión' };
+      setFavorites((prev) => (wasFavorite ? [...prev, productId] : prev.filter((id) => id !== productId)));
+      throw error;
     }
   };
 
-  // Fetch reservation history - GET /api/customer/reservation/history/{userId}
-  const fetchReservationHistory = async () => {
+  // ===== Reservas =====
+  // El backend todavía no expone endpoints de reservas; si responde 404 se informa en la UI.
+  const createReservation = async (payload) => {
+    const { data } = await apiRequest('/api/customer/reservation/create', { method: 'POST', body: payload, token });
+    return data;
+  };
+
+  const fetchReservationHistory = useCallback(async () => {
     if (!user?.userId) return [];
     try {
-      const res = await fetch(`${API_URL}/api/customer/reservation/history/${user.userId}`);
-      if (res.ok) {
-        return await res.json();
-      }
-      return [];
-    } catch (error) {
-      console.error('Error fetching reservations:', error);
+      const { data } = await apiRequest(`/api/customer/reservation/history/${user.userId}`, { token });
+      return Array.isArray(data) ? data : [];
+    } catch {
       return [];
     }
-  };
+  }, [user, token]);
 
-  // ===== ADMIN FUNCTIONS =====
+  // ===== Administración =====
+  const fetchUsers = useCallback(async () => {
+    const { data } = await apiRequest('/users/list', { token });
+    return Array.isArray(data) ? data : [];
+  }, [token]);
 
-  // Fetch all users - GET /users/list
-  const fetchUsers = async () => {
-    try {
-      const res = await fetch(`${API_URL}/users/list`);
-      if (res.ok) {
-        return await res.json();
-      }
-      return [];
-    } catch (error) {
-      console.error('Error fetching users:', error);
-      return [];
-    }
-  };
+  const changeUserRole = (email, newRole) =>
+    apiRequest(`/users/change-role/${encodeURIComponent(email)}/${newRole}`, { method: 'PUT', token });
 
-  // Change user role - PUT /users/change-role/{email}/{role}
-  const changeUserRole = async (email, newRole) => {
-    try {
-      const res = await fetch(`${API_URL}/users/change-role/${email}/${newRole}`, {
-        method: 'PUT',
-      });
-      return res.ok;
-    } catch (error) {
-      console.error('Error changing role:', error);
-      return false;
-    }
-  };
-
-  // Create category - POST /api/admin/category (form-data)
   const createCategory = async (formData) => {
-    try {
-      const res = await fetch(`${API_URL}/api/admin/category`, {
-        method: 'POST',
-        body: formData, // form-data with name, description, img
-      });
-      if (res.ok) {
-        fetchCategories();
-        return { success: true };
-      }
-      return { success: false };
-    } catch (error) {
-      console.error('Error creating category:', error);
-      return { success: false };
-    }
+    await apiRequest('/api/admin/category', { method: 'POST', body: formData, token });
+    await fetchCategories();
   };
 
-  // Delete category - DELETE /api/admin/category/delete/{id}
   const deleteCategory = async (id) => {
-    try {
-      const res = await fetch(`${API_URL}/api/admin/category/delete/${id}`, {
-        method: 'DELETE',
-      });
-      if (res.ok) {
-        fetchCategories();
-        return true;
-      }
-      return false;
-    } catch (error) {
-      console.error('Error deleting category:', error);
-      return false;
-    }
+    await apiRequest(`/api/admin/${id}`, { method: 'DELETE', token });
+    await fetchCategories();
   };
 
-  // Create product - POST /api/admin/products (form-data)
   const createProduct = async (formData) => {
-    try {
-      const res = await fetch(`${API_URL}/api/admin/products`, {
-        method: 'POST',
-        body: formData,
-      });
-      if (res.ok) {
-        fetchProducts();
-        return { success: true };
-      }
-      return { success: false };
-    } catch (error) {
-      console.error('Error creating product:', error);
-      return { success: false };
-    }
+    await apiRequest('/api/admin/products', { method: 'POST', body: formData, token });
+    await fetchProducts();
   };
 
-  // Update product - PUT /api/admin/products/{id}
   const updateProduct = async (id, formData) => {
-    try {
-      const res = await fetch(`${API_URL}/api/admin/products/${id}`, {
-        method: 'PUT',
-        body: formData,
-      });
-      if (res.ok) {
-        fetchProducts();
-        return { success: true };
-      }
-      return { success: false };
-    } catch (error) {
-      console.error('Error updating product:', error);
-      return { success: false };
-    }
+    await apiRequest(`/api/admin/products/${id}`, { method: 'PUT', body: formData, token });
+    await fetchProducts();
   };
 
-  // Delete product - DELETE /api/admin/products/{id}
   const deleteProduct = async (id) => {
-    try {
-      const res = await fetch(`${API_URL}/api/admin/products/${id}`, {
-        method: 'DELETE',
-      });
-      if (res.ok) {
-        fetchProducts();
-        return true;
-      }
-      return false;
-    } catch (error) {
-      console.error('Error deleting product:', error);
-      return false;
-    }
-  };
-
-  // Create feature - POST /api/admin/features/create
-  const createFeature = async (formData) => {
-    try {
-      const res = await fetch(`${API_URL}/api/admin/features/create`, {
-        method: 'POST',
-        body: formData,
-      });
-      if (res.ok) {
-        fetchFeatures();
-        return { success: true };
-      }
-      return { success: false };
-    } catch (error) {
-      console.error('Error creating feature:', error);
-      return { success: false };
-    }
-  };
-
-  // Delete feature - DELETE /api/admin/features/delete/{id}
-  const deleteFeature = async (id) => {
-    try {
-      const res = await fetch(`${API_URL}/api/admin/features/delete/${id}`, {
-        method: 'DELETE',
-      });
-      if (res.ok) {
-        fetchFeatures();
-        return true;
-      }
-      return false;
-    } catch (error) {
-      console.error('Error deleting feature:', error);
-      return false;
-    }
+    await apiRequest(`/api/admin/products/${id}`, { method: 'DELETE', token });
+    await fetchProducts();
   };
 
   useEffect(() => {
-    fetchProducts();
-    fetchCategories();
-    fetchFeatures();
-    // If user is logged in, fetch favorites
-    if (user?.userId) {
-      fetchUserFavorites(user.userId);
-    }
-  }, []);
+    applyCatalog(getCatalog());
+  }, [applyCatalog]);
 
-  return (
-    <AppContext.Provider
-      value={{
-        user,
-        token,
-        products,
-        categories,
-        features,
-        loading,
-        favorites,
-        // Auth
-        login,
-        register,
-        logout,
-        // Products
-        fetchProducts,
-        fetchProductById,
-        fetchProductsByCategory,
-        createProduct,
-        updateProduct,
-        deleteProduct,
-        // Categories
-        fetchCategories,
-        createCategory,
-        deleteCategory,
-        // Features
-        fetchFeatures,
-        createFeature,
-        deleteFeature,
-        // Users
-        fetchUsers,
-        changeUserRole,
-        // Favorites
-        toggleFavorite,
-        isFavorite,
-        fetchUserFavorites,
-        // Reservations
-        createReservation,
-        fetchReservationHistory,
-        // API URL for images
-        API_URL,
-      }}
-    >
-      {children}
-    </AppContext.Provider>
+  const userId = user?.userId;
+  useEffect(() => {
+    if (!userId) return;
+    apiRequest(`/api/favorites/${userId}`)
+      .then(({ data }) => setFavorites(Array.isArray(data) ? data.map((fav) => fav.productId) : []))
+      .catch(() => setFavorites([]));
+  }, [userId]);
+
+  const categoryById = useMemo(
+    () => Object.fromEntries(categories.map((c) => [String(c.id), c])),
+    [categories],
   );
+
+  const value = {
+    user,
+    token,
+    isAdmin,
+    products,
+    categories,
+    categoryById,
+    catalogStatus,
+    favorites,
+    loadCatalog,
+    login,
+    register,
+    logout,
+    fetchProductById,
+    fetchProductFeatures,
+    fetchReviews,
+    createReview,
+    isFavorite,
+    toggleFavorite,
+    createReservation,
+    fetchReservationHistory,
+    fetchUsers,
+    changeUserRole,
+    createCategory,
+    deleteCategory,
+    createProduct,
+    updateProduct,
+    deleteProduct,
+  };
+
+  return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
 };

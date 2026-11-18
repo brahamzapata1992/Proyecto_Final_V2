@@ -1,262 +1,236 @@
 import { useState } from 'react';
-import { Search, Trash2, Plus, Edit, X } from 'lucide-react';
+import { LoaderCircle, Pencil, Plus, Trash2 } from 'lucide-react';
+import { toast } from 'sonner';
 import { useApp } from '../../context/AppContext';
-import { getBase64ImageSrc } from '../../config/api';
+import { PLACEHOLDER_IMG, formatPrice, productCover, productImages } from '../../config/api';
+import Modal from '../../components/Modal';
+import { ConfirmDialog, EmptyRow, ImagePicker, PageHeader, SearchInput, SkeletonRows, Table } from './ui';
+
+const MAX_PHOTOS = 5;
+const emptyForm = { name: '', description: '', price: '', categoryId: '' };
 
 const AdminProducts = () => {
-  const { products, categories, createProduct, updateProduct, deleteProduct, API_URL } = useApp();
+  const { products, categories, categoryById, catalogStatus, createProduct, updateProduct, deleteProduct } = useApp();
   const [search, setSearch] = useState('');
-  const [showModal, setShowModal] = useState(false);
-  const [editingProduct, setEditingProduct] = useState(null);
-  const [formData, setFormData] = useState({
-    name: '',
-    description: '',
-    price: '',
-    categoryId: '',
-  });
-  const [imageFiles, setImageFiles] = useState([]);
-  const [loading, setLoading] = useState(false);
+  const [editing, setEditing] = useState(null); // null = cerrado, {} = nuevo, producto = editar
+  const [form, setForm] = useState(emptyForm);
+  const [files, setFiles] = useState([]);
+  const [saving, setSaving] = useState(false);
+  const [toDelete, setToDelete] = useState(null);
 
-  const openCreateModal = () => {
-    setEditingProduct(null);
-    setFormData({ name: '', description: '', price: '', categoryId: '' });
-    setImageFiles([]);
-    setShowModal(true);
-  };
+  const isNew = editing && !editing.id;
+  const filtered = products.filter((p) => p.name?.toLowerCase().includes(search.toLowerCase()));
 
-  const openEditModal = (product) => {
-    setEditingProduct(product);
-    setFormData({
-      name: product.name || '',
-      description: product.description || '',
-      price: product.price?.toString() || '',
-      categoryId: (product.category?.id || product.category_id || product.categoryId)?.toString() || '',
-    });
-    setImageFiles([]);
-    setShowModal(true);
+  const openForm = (product = {}) => {
+    setEditing(product);
+    setForm(
+      product.id
+        ? {
+            name: product.name || '',
+            description: product.description || '',
+            price: String(product.price ?? ''),
+            categoryId: String(product.categoryId ?? ''),
+          }
+        : emptyForm,
+    );
+    setFiles([]);
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    setLoading(true);
-    
+    if (isNew && files.length === 0) {
+      toast.error('Agrega al menos una foto del producto.');
+      return;
+    }
+    setSaving(true);
     const data = new FormData();
-    data.append('name', formData.name);
-    data.append('description', formData.description);
-    data.append('price', formData.price);
-    data.append('categoryId', formData.categoryId);
-    
-    // Add images
-    imageFiles.forEach(file => {
-      data.append('images', file);
-    });
-
-    let result;
-    if (editingProduct) {
-      result = await updateProduct(editingProduct.id, data);
-    } else {
-      result = await createProduct(data);
+    data.append('name', form.name.trim());
+    data.append('description', form.description.trim());
+    data.append('price', String(Math.round(Number(form.price))));
+    data.append('categoryId', form.categoryId);
+    files.forEach((f) => data.append('images', f));
+    try {
+      if (isNew) await createProduct(data);
+      else await updateProduct(editing.id, data);
+      toast.success(isNew ? 'Producto creado' : 'Producto actualizado');
+      setEditing(null);
+    } catch (error) {
+      toast.error(error.message);
+    } finally {
+      setSaving(false);
     }
-    
-    if (result.success) {
-      setShowModal(false);
-    }
-    setLoading(false);
   };
-
-  const handleDelete = async (productId) => {
-    if (!confirm('¿Estás seguro de eliminar este producto?')) return;
-    await deleteProduct(productId);
-  };
-
-  const filteredProducts = products.filter(product =>
-    product.name?.toLowerCase().includes(search.toLowerCase())
-  );
 
   return (
     <div>
-      <h1 className="text-2xl font-bold text-gray-800 mb-2">Lista de Productos</h1>
-      <p className="text-gray-600 mb-6">Gestiona el catálogo de instrumentos</p>
+      <PageHeader
+        title="Productos"
+        description="Gestiona el catálogo de instrumentos."
+        action={
+          <button type="button" onClick={() => openForm()} className="btn-primary" disabled={!categories.length}>
+            <Plus size={18} /> Nuevo producto
+          </button>
+        }
+      />
+      <SearchInput value={search} onChange={setSearch} placeholder="Buscar producto" />
 
-      {/* Actions */}
-      <div className="flex flex-wrap items-center gap-4 mb-6">
-        <div className="relative flex-1 max-w-md">
-          <input
-            type="text"
-            placeholder="Buscar producto..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="w-full px-4 py-3 pl-10 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-500"
-          />
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" size={18} />
-        </div>
-        <button
-          onClick={openCreateModal}
-          className="flex items-center gap-2 px-5 py-3 bg-primary-500 text-white font-semibold rounded-xl hover:bg-primary-600 transition-colors"
-        >
-          <Plus size={20} />
-          Agregar producto
-        </button>
-      </div>
+      <Table head={['Producto', 'Categoría', 'Precio / día', '']}>
+        {catalogStatus === 'loading' ? (
+          <SkeletonRows cols={4} />
+        ) : filtered.length === 0 ? (
+          <EmptyRow cols={4}>{products.length ? 'Ningún producto coincide con la búsqueda.' : 'Aún no hay productos.'}</EmptyRow>
+        ) : (
+          filtered.map((p) => (
+            <tr key={p.id} className="hover:bg-paper/60">
+              <td className="px-4 py-3">
+                <div className="flex items-center gap-3">
+                  <img
+                    src={productCover(p)}
+                    alt=""
+                    loading="lazy"
+                    onError={(e) => {
+                      e.currentTarget.src = PLACEHOLDER_IMG;
+                    }}
+                    className="size-12 shrink-0 rounded-lg bg-paper object-cover"
+                  />
+                  <span className="line-clamp-2 min-w-40 font-medium">{p.name}</span>
+                </div>
+              </td>
+              <td className="px-4 py-3 whitespace-nowrap text-ink-soft">
+                {p.categoryName || categoryById[String(p.categoryId)]?.name || '—'}
+              </td>
+              <td className="px-4 py-3 font-semibold whitespace-nowrap tabular-nums">{formatPrice(p.price)}</td>
+              <td className="px-4 py-3">
+                <div className="flex justify-end gap-1">
+                  <button type="button" onClick={() => openForm(p)} className="icon-btn" aria-label={`Editar ${p.name}`}>
+                    <Pencil size={18} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setToDelete(p)}
+                    className="icon-btn hover:bg-red-50 hover:text-red-700"
+                    aria-label={`Eliminar ${p.name}`}
+                  >
+                    <Trash2 size={18} />
+                  </button>
+                </div>
+              </td>
+            </tr>
+          ))
+        )}
+      </Table>
 
-      {/* Table */}
-      <div className="bg-white rounded-2xl shadow-sm overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full">
-            <thead>
-              <tr className="bg-primary-50">
-                <th className="px-6 py-4 text-left text-sm font-semibold text-gray-700">Imagen</th>
-                <th className="px-6 py-4 text-left text-sm font-semibold text-gray-700">Nombre</th>
-                <th className="px-6 py-4 text-left text-sm font-semibold text-gray-700">Categoría</th>
-                <th className="px-6 py-4 text-left text-sm font-semibold text-gray-700">Precio</th>
-                <th className="px-6 py-4 text-left text-sm font-semibold text-gray-700">Acciones</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-gray-100">
-              {filteredProducts.length === 0 ? (
-                <tr>
-                  <td colSpan={5} className="px-6 py-12 text-center text-gray-500">
-                    No se encontraron productos
-                  </td>
-                </tr>
-              ) : (
-                filteredProducts.map(product => {
-                  // Handle base64 imageData format from API
-                  const getProductImage = () => {
-                    if (product.images?.[0]?.imageData) {
-                      return getBase64ImageSrc(product.images[0].imageData);
-                    }
-                    if (product.images?.[0]?.url) {
-                      return `${API_URL}${product.images[0].url}`;
-                    }
-                    return '/placeholder-instrument.png';
-                  };
-                  
-                  return (
-                  <tr key={product.id} className="hover:bg-gray-50">
-                    <td className="px-6 py-4">
-                      <img
-                        src={getProductImage()}
-                        alt={product.name}
-                        className="w-16 h-16 object-cover rounded-xl bg-gray-100"
-                        onError={(e) => { e.target.src = '/placeholder-instrument.png'; }}
-                      />
-                    </td>
-                    <td className="px-6 py-4 font-medium text-gray-800 max-w-xs truncate">
-                      {product.name}
-                    </td>
-                    <td className="px-6 py-4 text-gray-600">{product.category?.name || '-'}</td>
-                    <td className="px-6 py-4 font-semibold text-primary-500">
-                      ${product.price?.toLocaleString()}
-                    </td>
-                    <td className="px-6 py-4">
-                      <div className="flex items-center gap-2">
-                        <button
-                          onClick={() => openEditModal(product)}
-                          className="p-2 text-blue-500 hover:bg-blue-50 rounded-lg transition-colors"
-                        >
-                          <Edit size={18} />
-                        </button>
-                        <button
-                          onClick={() => handleDelete(product.id)}
-                          className="p-2 text-red-500 hover:bg-red-50 rounded-lg transition-colors"
-                        >
-                          <Trash2 size={18} />
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                )})
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      {/* Modal */}
-      {showModal && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
-          <div className="bg-white rounded-2xl w-full max-w-md p-6 relative max-h-[90vh] overflow-y-auto">
-            <button
-              onClick={() => setShowModal(false)}
-              className="absolute top-4 right-4 p-2 hover:bg-gray-100 rounded-full"
-            >
-              <X size={20} />
-            </button>
-
-            <h2 className="text-xl font-bold text-gray-800 mb-6">
-              {editingProduct ? 'Editar Producto' : 'Nuevo Producto'}
-            </h2>
-
-            <form onSubmit={handleSubmit} className="space-y-4">
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">Nombre</label>
-                <input
-                  type="text"
-                  required
-                  value={formData.name}
-                  onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-                  className="w-full px-4 py-3 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-500"
-                />
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">Descripción</label>
-                <textarea
-                  value={formData.description}
-                  onChange={(e) => setFormData({ ...formData, description: e.target.value })}
-                  className="w-full px-4 py-3 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-500 resize-none"
-                  rows={3}
-                />
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">Precio por día</label>
-                <input
-                  type="number"
-                  required
-                  min="0"
-                  step="0.01"
-                  value={formData.price}
-                  onChange={(e) => setFormData({ ...formData, price: e.target.value })}
-                  className="w-full px-4 py-3 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-500"
-                />
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">Categoría</label>
-                <select
-                  required
-                  value={formData.categoryId}
-                  onChange={(e) => setFormData({ ...formData, categoryId: e.target.value })}
-                  className="w-full px-4 py-3 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-500"
-                >
-                  <option value="">Seleccionar categoría</option>
-                  {categories.map(cat => (
-                    <option key={cat.id} value={cat.id}>{cat.name}</option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">
-                  Imágenes {editingProduct && '(opcional, reemplaza las existentes)'}
-                </label>
-                <input
-                  type="file"
-                  accept="image/*"
-                  multiple
-                  onChange={(e) => setImageFiles(Array.from(e.target.files))}
-                  className="w-full px-4 py-3 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-500"
-                />
-              </div>
-              <button
-                type="submit"
-                disabled={loading}
-                className="w-full py-3 bg-primary-500 text-white font-semibold rounded-xl hover:bg-primary-600 disabled:bg-gray-300 transition-colors"
-              >
-                {loading ? 'Guardando...' : editingProduct ? 'Actualizar' : 'Crear Producto'}
-              </button>
-            </form>
+      <Modal open={Boolean(editing)} onClose={() => !saving && setEditing(null)} title={isNew ? 'Nuevo producto' : 'Editar producto'}>
+        <form onSubmit={handleSubmit} className="space-y-5">
+          <div>
+            <label htmlFor="p-name" className="label">
+              Nombre
+            </label>
+            <input id="p-name" required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className="field" />
           </div>
-        </div>
-      )}
+          <div>
+            <label htmlFor="p-desc" className="label">
+              Descripción
+            </label>
+            <textarea
+              id="p-desc"
+              required
+              rows={4}
+              value={form.description}
+              onChange={(e) => setForm({ ...form, description: e.target.value })}
+              className="field py-3"
+            />
+          </div>
+          <div className="grid gap-5 sm:grid-cols-2">
+            <div>
+              <label htmlFor="p-price" className="label">
+                Precio por día
+              </label>
+              <input
+                id="p-price"
+                type="number"
+                inputMode="numeric"
+                required
+                min="1"
+                step="1"
+                value={form.price}
+                onChange={(e) => setForm({ ...form, price: e.target.value })}
+                className="field tabular-nums"
+              />
+            </div>
+            <div>
+              <label htmlFor="p-cat" className="label">
+                Categoría
+              </label>
+              <select
+                id="p-cat"
+                required
+                value={form.categoryId}
+                onChange={(e) => setForm({ ...form, categoryId: e.target.value })}
+                className="field"
+              >
+                <option value="">Selecciona…</option>
+                {categories.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+          <div>
+            <p className="label" id="p-img-label">
+              Fotos <span className="font-normal text-ink-muted">(máximo {MAX_PHOTOS})</span>
+            </p>
+            {!isNew && files.length === 0 && productImages(editing).length > 0 && (
+              <div className="mb-3">
+                <p className="mb-2 text-xs text-ink-muted">Fotos actuales</p>
+                <div className="flex flex-wrap gap-2">
+                  {productImages(editing).map((src, i) => (
+                    <img key={i} src={src} alt="" className="size-14 rounded-lg border border-line object-cover" />
+                  ))}
+                </div>
+              </div>
+            )}
+            <ImagePicker
+              id="p-img"
+              files={files}
+              onChange={setFiles}
+              max={MAX_PHOTOS}
+              hint={
+                isNew
+                  ? 'Puedes elegir varias a la vez. La primera será la portada.'
+                  : 'Opcional: si agregas fotos nuevas, reemplazan todas las actuales.'
+              }
+            />
+          </div>
+          <div className="flex flex-col-reverse gap-3 pt-2 sm:flex-row sm:justify-end">
+            <button type="button" onClick={() => setEditing(null)} disabled={saving} className="btn-secondary">
+              Cancelar
+            </button>
+            <button type="submit" disabled={saving} className="btn-primary">
+              {saving && <LoaderCircle size={16} className="animate-spin" />}
+              {isNew ? 'Crear producto' : 'Guardar cambios'}
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      <ConfirmDialog
+        open={Boolean(toDelete)}
+        title="Eliminar producto"
+        message={toDelete && `Se eliminará “${toDelete.name}” del catálogo. Esta acción no se puede deshacer.`}
+        confirmLabel="Eliminar"
+        onClose={() => setToDelete(null)}
+        onConfirm={async () => {
+          try {
+            await deleteProduct(toDelete.id);
+            toast.success('Producto eliminado');
+          } catch (error) {
+            toast.error(error.message);
+          }
+        }}
+      />
     </div>
   );
 };

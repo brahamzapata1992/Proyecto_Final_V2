@@ -1,633 +1,467 @@
-import { useState, useEffect } from 'react';
-import { useParams, Link, useNavigate } from 'react-router-dom';
-import DatePicker from 'react-datepicker';
-import { ArrowLeft, Heart, Share2, Star, Calendar, Sparkles, Music, Award, X } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { Link, useLocation, useNavigate, useParams } from 'react-router';
+import DatePicker, { registerLocale } from 'react-datepicker';
+import { es } from 'date-fns/locale';
+import { differenceInCalendarDays, format } from 'date-fns';
+import { ArrowLeft, CalendarDays, LoaderCircle, MessageSquareText, Share2 } from 'lucide-react';
+import { toast } from 'sonner';
 import { useApp } from '../context/AppContext';
-import { getBase64ImageSrc } from '../config/api';
-import "react-datepicker/dist/react-datepicker.css";
+import { PLACEHOLDER_IMG, base64ToSrc, formatPrice, productImages, whatsappLink } from '../config/api';
+import { FavoriteButton } from '../components/ProductCard';
+import Modal from '../components/Modal';
+import Stars from '../components/Stars';
+import NotFound from './NotFound';
 
-// Images
-import errorImg from '../assets/notFound/img-found.jpg';
-import successImg from '../assets/reserva/confirmacion-reserva.svg';
+registerLocale('es', es);
+
+const fmt = (d) => format(d, "d 'de' MMM yyyy", { locale: es });
+
+const Gallery = ({ images, name }) => {
+  const [index, setIndex] = useState(0);
+  const list = images.length ? images : [PLACEHOLDER_IMG];
+
+  return (
+    <div className="space-y-3">
+      <div className="aspect-square overflow-hidden rounded-3xl bg-paper">
+        <img key={index} src={list[index]} alt={name} className="size-full object-cover motion-safe:animate-[fade_300ms_ease-out]" />
+      </div>
+      {list.length > 1 && (
+        <div className="flex gap-2 overflow-x-auto pb-1" role="group" aria-label="Imágenes del producto">
+          {list.map((src, i) => (
+            <button
+              key={i}
+              type="button"
+              onClick={() => setIndex(i)}
+              aria-label={`Ver imagen ${i + 1} de ${list.length}`}
+              aria-current={i === index}
+              className={`size-18 shrink-0 overflow-hidden rounded-xl border-2 transition-[border-color,opacity] ${
+                i === index ? 'border-primary-500' : 'border-transparent opacity-70 hover:opacity-100'
+              }`}
+            >
+              <img src={src} alt="" className="size-full object-cover" />
+            </button>
+          ))}
+        </div>
+      )}
+      <style>{`@keyframes fade { from { opacity: .4 } }`}</style>
+    </div>
+  );
+};
+
+const ReviewForm = ({ productId, onCreated }) => {
+  const { createReview } = useApp();
+  const [rating, setRating] = useState(0);
+  const [text, setText] = useState('');
+  const [sending, setSending] = useState(false);
+
+  const submit = async (e) => {
+    e.preventDefault();
+    if (!rating) return toast.error('Elige una calificación de 1 a 5 estrellas.');
+    setSending(true);
+    try {
+      await createReview(productId, { rating, description: text.trim() });
+      toast.success('¡Gracias por tu opinión!');
+      setRating(0);
+      setText('');
+      onCreated();
+    } catch (error) {
+      toast.error(error.message);
+    } finally {
+      setSending(false);
+    }
+  };
+
+  return (
+    <form onSubmit={submit} className="rounded-2xl border border-line p-5">
+      <p className="label">Tu calificación</p>
+      <Stars value={rating} onChange={setRating} size={24} />
+      <label htmlFor="review-text" className="label mt-4">
+        Comentario
+      </label>
+      <textarea
+        id="review-text"
+        rows={3}
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        className="field py-3"
+        placeholder="¿Cómo fue tu experiencia con este instrumento?"
+      />
+      <button type="submit" disabled={sending} className="btn-primary mt-4">
+        {sending && <LoaderCircle size={16} className="animate-spin" />}
+        Publicar opinión
+      </button>
+    </form>
+  );
+};
 
 const ProductDetail = () => {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { products, toggleFavorite, isFavorite, user, API_URL, createReservation, fetchProductById } = useApp();
-  
-  const [product, setProduct] = useState(null);
-  const [selectedImage, setSelectedImage] = useState(0);
-  const [startDate, setStartDate] = useState(null);
-  const [endDate, setEndDate] = useState(null);
-  const [showReservationModal, setShowReservationModal] = useState(false);
-  const [reservationStep, setReservationStep] = useState('form'); // 'form', 'loading', 'success', 'error'
-  const [reservationData, setReservationData] = useState({
-    name: '',
-    surname: '',
-    email: '',
-    address: '',
-    phone: '',
-  });
-  const [reservationResult, setReservationResult] = useState(null);
+  const location = useLocation();
+  const { products, categoryById, user, fetchProductById, fetchProductFeatures, fetchReviews, createReservation } = useApp();
+
+  const listed = products.find((p) => String(p.id) === id);
+  const [fetched, setFetched] = useState({ id: null, status: 'loading', product: null });
+  const fetchedNow = fetched.id === id ? fetched : { status: 'loading', product: null };
+  const status = listed ? 'ready' : fetchedNow.status;
+  const product = listed || fetchedNow.product;
+
+  const [features, setFeatures] = useState([]);
+  const [reviews, setReviews] = useState(null);
+  const [range, setRange] = useState([null, null]);
+  const [startDate, endDate] = range;
+  const [modal, setModal] = useState(null); // null | 'confirm' | 'sending' | 'done' | 'unavailable' | 'error'
   const [errorMessage, setErrorMessage] = useState('');
 
+  // Si se entra directo a la URL, el producto puede no estar aún en el listado
+  const isListed = Boolean(listed);
   useEffect(() => {
-    const found = products.find(p => p.id?.toString() === id);
-    setProduct(found);
-  }, [id, products]);
-
-  // Pre-fill form with user data if logged in
-  useEffect(() => {
-    if (user) {
-      setReservationData(prev => ({
-        ...prev,
-        name: user.name || '',
-        surname: user.lastName || '',
-        email: user.email || '',
-      }));
-    }
-  }, [user]);
-
-  const calculateTotalDays = () => {
-    if (!startDate || !endDate) return 0;
-    const diffTime = Math.abs(endDate - startDate);
-    const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
-    return diffDays || 1;
-  };
-
-  const calculateTotalPrice = () => {
-    return calculateTotalDays() * (product?.price || 0);
-  };
-
-  const handleReservation = async (e) => {
-    e.preventDefault();
-    
-    if (!user) {
-      navigate('/login');
-      return;
-    }
-
-    setReservationStep('loading');
-    setErrorMessage('');
-
-    // Prepare reservation payload for Spring Boot API
-    const payload = {
-      userId: user.userId,
-      productId: parseInt(product.id),
-      startDate: startDate?.toISOString().split('T')[0], // Format: YYYY-MM-DD
-      endDate: endDate?.toISOString().split('T')[0],
+    if (isListed) return;
+    let alive = true;
+    fetchProductById(id)
+      .then((p) => alive && setFetched({ id, status: 'ready', product: p }))
+      .catch((e) => alive && setFetched({ id, status: e.status === 404 ? 'missing' : 'error', product: null }));
+    return () => {
+      alive = false;
     };
+  }, [id, isListed, fetchProductById]);
 
-    const result = await createReservation(payload);
+  const loadReviews = () =>
+    fetchReviews(id)
+      .then(setReviews)
+      .catch(() => setReviews([]));
 
-    if (result.success) {
-      setReservationResult({
-        productId: product.id,
-        productName: product.name,
-        startDate: startDate?.toISOString(),
-        endDate: endDate?.toISOString(),
-        totalDays: calculateTotalDays(),
-        pricePerDay: product.price,
-        totalPrice: calculateTotalPrice(),
-        reservationId: result.data?.id || 'RES-' + Date.now(),
-        createdAt: new Date().toISOString(),
-        customer: {
-          name: reservationData.name,
-          surname: reservationData.surname,
-          email: reservationData.email,
-          address: reservationData.address,
-          phone: reservationData.phone,
-        }
-      });
-      setReservationStep('success');
-    } else if (result.status === 400) {
-      setErrorMessage(result.message || 'Error en la solicitud. Verifica los datos e intenta de nuevo.');
-      setReservationStep('error');
-    } else {
-      setErrorMessage(result.message || 'Error al crear la reserva');
-      setReservationStep('error');
-    }
-  };
+  useEffect(() => {
+    fetchProductFeatures(id).then(setFeatures).catch(() => setFeatures([]));
+    loadReviews();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id]);
 
-  const resetReservation = () => {
-    setShowReservationModal(false);
-    setReservationStep('form');
-    setStartDate(null);
-    setEndDate(null);
-    setErrorMessage('');
-    setReservationData({
-      name: user?.name || '',
-      surname: user?.surname || '',
-      email: user?.email || '',
-      address: '',
-      phone: '',
-    });
-  };
+  const days = startDate && endDate ? Math.max(1, differenceInCalendarDays(endDate, startDate)) : 0;
+  const total = days * (product?.price || 0);
+  const avg = useMemo(
+    () => (reviews?.length ? reviews.reduce((a, r) => a + (r.rating || 0), 0) / reviews.length : 0),
+    [reviews],
+  );
 
-  if (!product) {
+  if (status === 'missing') return <NotFound title="Este instrumento no existe" message="Puede que haya sido retirado del catálogo." />;
+  if (status === 'error')
+    return <NotFound title="No pudimos cargar el instrumento" message="El servidor no respondió. Inténtalo de nuevo en unos segundos." />;
+
+  if (status === 'loading' || !product) {
     return (
-      <div className="min-h-screen pt-24 flex items-center justify-center">
-        <div className="animate-pulse text-gray-500">Cargando producto...</div>
-      </div>
+      <main className="mx-auto grid max-w-7xl gap-10 px-4 py-10 sm:px-6 lg:grid-cols-2 lg:px-8" aria-busy="true">
+        <div className="skeleton aspect-square rounded-3xl" />
+        <div className="space-y-4">
+          <div className="skeleton h-4 w-24" />
+          <div className="skeleton h-9 w-3/4" />
+          <div className="skeleton h-8 w-40" />
+          <div className="skeleton h-24 w-full" />
+        </div>
+      </main>
     );
   }
 
-  const images = product.images || [];
-  
-  // Get image - handle base64 imageData from backend
-  const getImageSrc = (img) => {
-    if (img?.imageData) {
-      return getBase64ImageSrc(img.imageData);
+  const images = productImages(product);
+  const categoryName = product.categoryName || categoryById[String(product.categoryId)]?.name;
+
+  const share = async () => {
+    const url = window.location.href;
+    try {
+      if (navigator.share) await navigator.share({ title: product.name, url });
+      else {
+        await navigator.clipboard.writeText(url);
+        toast.success('Enlace copiado');
+      }
+    } catch {
+      /* el usuario canceló */
     }
-    if (img?.url) {
-      return `${API_URL}${img.url}`;
-    }
-    return '/placeholder-instrument.png';
   };
-  
-  const currentImage = images[selectedImage] 
-    ? getImageSrc(images[selectedImage])
-    : '/placeholder-instrument.png';
 
-  const favorite = isFavorite(product.id);
+  const startReservation = () => {
+    if (!user) {
+      toast('Inicia sesión para reservar');
+      navigate('/login', { state: { from: location.pathname } });
+      return;
+    }
+    setModal('confirm');
+  };
 
-  // Mock reviews
-  const reviews = [
-    { id: 1, name: 'Carlos Rodríguez', rating: 5, comment: 'Excelente instrumento, muy bien cuidado. La entrega fue puntual y el proceso de reserva muy sencillo.', date: '15/03/2024' },
-    { id: 2, name: 'María García', rating: 4, comment: 'Muy buen servicio y calidad. Lo recomiendo para eventos.', date: '10/03/2024' },
-    { id: 3, name: 'Juan Pérez', rating: 5, comment: 'Perfecto para mi presentación. Volveré a alquilar.', date: '05/03/2024' },
-    { id: 4, name: 'Ana López', rating: 5, comment: 'Increíble calidad de sonido. El instrumento llegó en perfectas condiciones.', date: '01/03/2024' },
-  ];
+  const confirmReservation = async () => {
+    setModal('sending');
+    try {
+      await createReservation({
+        userId: user.userId,
+        productId: product.id,
+        startDate: format(startDate, 'yyyy-MM-dd'),
+        endDate: format(endDate, 'yyyy-MM-dd'),
+      });
+      setModal('done');
+    } catch (error) {
+      if (error.status === 404 || error.status === 405) setModal('unavailable');
+      else {
+        setErrorMessage(error.message);
+        setModal('error');
+      }
+    }
+  };
 
-  const avgRating = reviews.reduce((acc, r) => acc + r.rating, 0) / reviews.length;
+  const waText = startDate && endDate
+    ? `Hola, quiero reservar "${product.name}" del ${fmt(startDate)} al ${fmt(endDate)}.`
+    : `Hola, quiero reservar "${product.name}".`;
+  const waHref = whatsappLink(waText);
 
   return (
-    <main className="min-h-screen bg-gray-50 pt-24 pb-10">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        {/* Back Button */}
-        <Link
-          to="/"
-          className="inline-flex items-center gap-2 text-gray-600 hover:text-primary-500 mb-6 transition-colors"
-        >
-          <ArrowLeft size={20} />
-          Atrás
-        </Link>
+    <main className="mx-auto max-w-7xl px-4 pt-6 pb-16 sm:px-6 lg:px-8">
+      <Link to="/" className="btn-ghost -ml-3 h-9 min-h-0 px-3">
+        <ArrowLeft size={18} /> Volver al catálogo
+      </Link>
 
-        <div className="bg-white rounded-3xl shadow-sm overflow-hidden">
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 p-6 lg:p-10">
-            {/* Images */}
-            <div className="space-y-4">
-              <div className="aspect-square bg-gray-100 rounded-2xl overflow-hidden">
-                <img
-                  src={currentImage}
-                  alt={product.name}
-                  className="w-full h-full object-cover"
-                />
-              </div>
-              
-              {images.length > 1 && (
-                <div className="flex gap-2 overflow-x-auto pb-2">
-                  {images.map((img, i) => (
-                    <button
-                      key={i}
-                      onClick={() => setSelectedImage(i)}
-                      className={`w-20 h-20 rounded-xl overflow-hidden flex-shrink-0 border-2 transition-colors ${
-                        selectedImage === i ? 'border-primary-500' : 'border-transparent'
-                      }`}
-                    >
-                      <img
-                        src={getImageSrc(img)}
-                        alt=""
-                        className="w-full h-full object-cover"
-                      />
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
+      <div className="mt-4 grid gap-8 lg:grid-cols-2 lg:gap-14">
+        <Gallery images={images} name={product.name} />
 
-            {/* Details */}
-            <div className="space-y-6">
-              <div>
-                <h1 className="text-2xl lg:text-3xl font-bold text-gray-800">
-                  {product.name}
-                </h1>
-                
-                <div className="flex items-center gap-4 mt-3">
-                  <div className="flex items-center gap-1">
-                    {[...Array(5)].map((_, i) => (
-                      <Star
-                        key={i}
-                        size={18}
-                        className={i < Math.round(avgRating) ? 'text-yellow-400 fill-yellow-400' : 'text-gray-300'}
-                      />
-                    ))}
-                    <span className="ml-2 text-gray-600 text-sm">{reviews.length} opiniones</span>
-                  </div>
-                  
-                  <div className="flex gap-2">
-                    <button
-                      onClick={() => toggleFavorite(product.id)}
-                      className={`p-2 rounded-full transition-colors ${
-                        favorite ? 'bg-red-50 text-red-500' : 'bg-gray-100 text-gray-500 hover:bg-red-50 hover:text-red-500'
-                      }`}
-                    >
-                      <Heart size={20} fill={favorite ? 'currentColor' : 'none'} />
-                    </button>
-                    <button className="p-2 rounded-full bg-gray-100 text-gray-500 hover:bg-primary-50 hover:text-primary-500">
-                      <Share2 size={20} />
-                    </button>
-                  </div>
-                </div>
-              </div>
-
-              <div className="flex items-baseline gap-2">
-                <span className="text-3xl font-bold text-primary-500">
-                  ${product.price?.toLocaleString()}
-                </span>
-                <span className="text-gray-500">por día</span>
-              </div>
-
-              <p className="text-gray-600 leading-relaxed">
-                {product.description || 'Este instrumento de alta calidad es perfecto para músicos profesionales y aficionados. Incluye todos los accesorios necesarios para su uso inmediato. Garantizamos que está en perfectas condiciones y listo para tocar.'}
-              </p>
-
-              {/* Date Selection */}
-              <div className="space-y-4 pt-4 border-t border-gray-100">
-                <h3 className="font-semibold text-gray-800">Selecciona las fechas de tu reserva</h3>
-                <div className="grid grid-cols-2 gap-4">
-                  <div className="relative">
-                    <label className="block text-sm text-gray-600 mb-1">Fecha de inicio</label>
-                    <DatePicker
-                      selected={startDate}
-                      onChange={setStartDate}
-                      selectsStart
-                      startDate={startDate}
-                      endDate={endDate}
-                      minDate={new Date()}
-                      placeholderText="Seleccionar"
-                      className="w-full px-4 py-3 pl-10 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-500"
-                      dateFormat="dd/MM/yyyy"
-                    />
-                    <Calendar className="absolute left-3 bottom-3 text-gray-400 pointer-events-none" size={18} />
-                  </div>
-                  <div className="relative">
-                    <label className="block text-sm text-gray-600 mb-1">Fecha fin</label>
-                    <DatePicker
-                      selected={endDate}
-                      onChange={setEndDate}
-                      selectsEnd
-                      startDate={startDate}
-                      endDate={endDate}
-                      minDate={startDate || new Date()}
-                      placeholderText="Seleccionar"
-                      className="w-full px-4 py-3 pl-10 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-500"
-                      dateFormat="dd/MM/yyyy"
-                    />
-                    <Calendar className="absolute left-3 bottom-3 text-gray-400 pointer-events-none" size={18} />
-                  </div>
-                </div>
-
-                {/* Price Summary */}
-                {startDate && endDate && (
-                  <div className="bg-primary-50 rounded-xl p-4 space-y-2">
-                    <div className="flex justify-between text-sm">
-                      <span className="text-gray-600">${product.price?.toLocaleString()} x {calculateTotalDays()} días</span>
-                      <span className="font-medium">${calculateTotalPrice().toLocaleString()}</span>
-                    </div>
-                    <div className="flex justify-between font-bold text-lg border-t border-primary-100 pt-2">
-                      <span>Total</span>
-                      <span className="text-primary-600">${calculateTotalPrice().toLocaleString()}</span>
-                    </div>
-                  </div>
-                )}
-
-                <button
-                  onClick={() => {
-                    if (!user) {
-                      navigate('/login');
-                    } else {
-                      setShowReservationModal(true);
-                    }
-                  }}
-                  disabled={!startDate || !endDate}
-                  className="w-full py-4 bg-primary-500 text-white font-semibold rounded-xl hover:bg-primary-600 disabled:bg-gray-300 disabled:cursor-not-allowed transition-colors"
-                >
-                  Reservar Ahora
-                </button>
-              </div>
-
-              <div className="text-sm text-gray-500 hover:text-primary-500 cursor-pointer">
-                <p>Revisa las políticas de envío, cancelación y reserva →</p>
-              </div>
-            </div>
-          </div>
-
-          {/* Characteristics */}
-          <div className="px-6 lg:px-10 py-6 border-t border-gray-100">
-            <h3 className="font-semibold text-gray-800 mb-4">Características</h3>
-            <div className="flex flex-wrap gap-4">
-              <div className="flex items-center gap-2 px-4 py-2 bg-gray-50 rounded-xl">
-                <Sparkles size={18} className="text-primary-500" />
-                <span className="text-sm text-gray-700">Nuevo</span>
-              </div>
-              <div className="flex items-center gap-2 px-4 py-2 bg-gray-50 rounded-xl">
-                <Music size={18} className="text-primary-500" />
-                <span className="text-sm text-gray-700">{product.category?.name || 'Cuerdas'}</span>
-              </div>
-              <div className="flex items-center gap-2 px-4 py-2 bg-gray-50 rounded-xl">
-                <Award size={18} className="text-primary-500" />
-                <span className="text-sm text-gray-700">Uso profesional</span>
-              </div>
-              <div className="flex items-center gap-2 px-4 py-2 bg-gray-50 rounded-xl">
-                <Star size={18} className="text-primary-500" />
-                <span className="text-sm text-gray-700">Gama alta</span>
-              </div>
-            </div>
-          </div>
-
-          {/* Reviews */}
-          <div className="px-6 lg:px-10 py-6 border-t border-gray-100">
-            <div className="flex items-center justify-between mb-6">
-              <div className="flex items-center gap-4">
-                <h3 className="font-semibold text-gray-800">Opiniones</h3>
-                <div className="flex items-center gap-2">
-                  <div className="flex">
-                    {[...Array(5)].map((_, i) => (
-                      <Star
-                        key={i}
-                        size={16}
-                        className={i < Math.round(avgRating) ? 'text-yellow-400 fill-yellow-400' : 'text-gray-300'}
-                      />
-                    ))}
-                  </div>
-                  <span className="text-sm text-gray-600">{reviews.length} opiniones</span>
-                </div>
-              </div>
-              <button className="px-4 py-2 border border-gray-200 rounded-xl text-sm font-medium hover:bg-gray-50 transition-colors">
-                Comentar
+        <div className="lg:pt-2">
+          {categoryName && <p className="text-sm font-medium text-ink-muted">{categoryName}</p>}
+          <div className="mt-1 flex items-start justify-between gap-4">
+            <h1 className="text-3xl font-bold tracking-tight lg:text-4xl">{product.name}</h1>
+            <div className="flex shrink-0 gap-2">
+              <button type="button" onClick={share} className="icon-btn border border-line" aria-label="Compartir">
+                <Share2 size={18} />
               </button>
-            </div>
-
-            <div className="space-y-4">
-              {reviews.map(review => (
-                <div key={review.id} className="p-4 bg-gray-50 rounded-xl">
-                  <div className="flex items-center justify-between mb-2">
-                    <span className="font-medium text-gray-800">{review.name}</span>
-                    <span className="text-sm text-gray-500">{review.date}</span>
-                  </div>
-                  <div className="flex gap-1 mb-2">
-                    {[...Array(5)].map((_, i) => (
-                      <Star
-                        key={i}
-                        size={14}
-                        className={i < review.rating ? 'text-yellow-400 fill-yellow-400' : 'text-gray-300'}
-                      />
-                    ))}
-                  </div>
-                  <p className="text-gray-600 text-sm">{review.comment}</p>
-                </div>
-              ))}
+              <FavoriteButton product={product} className="border border-line shadow-none" />
             </div>
           </div>
+
+          {reviews?.length > 0 && (
+            <a href="#opiniones" className="mt-3 inline-flex items-center gap-2 text-sm text-ink-soft hover:text-ink">
+              <Stars value={avg} />
+              <span className="tabular-nums">
+                {avg.toFixed(1)} · {reviews.length} {reviews.length === 1 ? 'opinión' : 'opiniones'}
+              </span>
+            </a>
+          )}
+
+          <p className="mt-6">
+            <span className="text-3xl font-bold tabular-nums text-primary-700">{formatPrice(product.price)}</span>
+            <span className="text-ink-muted"> / día</span>
+          </p>
+
+          {product.description && <p className="mt-6 max-w-prose leading-relaxed text-ink-soft">{product.description}</p>}
+
+          {features.length > 0 && (
+            <div className="mt-8">
+              <h2 className="text-sm font-semibold">Características</h2>
+              <ul className="mt-3 flex flex-wrap gap-2">
+                {features.map((f) => (
+                  <li key={f.id} className="inline-flex items-center gap-2 rounded-full bg-paper py-1.5 pr-4 pl-2 text-sm">
+                    {base64ToSrc(f.icon) && <img src={base64ToSrc(f.icon)} alt="" className="size-6 object-contain" />}
+                    {f.name}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {/* Reserva */}
+          <section className="mt-8 rounded-3xl border border-line p-5 sm:p-6" aria-labelledby="reserve-title">
+            <h2 id="reserve-title" className="flex items-center gap-2 font-semibold">
+              <CalendarDays size={18} className="text-primary-700" /> Elige las fechas de tu reserva
+            </h2>
+            <div className="mt-4">
+              <DatePicker
+                selectsRange
+                startDate={startDate}
+                endDate={endDate}
+                onChange={setRange}
+                minDate={new Date()}
+                locale="es"
+                dateFormat="dd/MM/yyyy"
+                placeholderText="Fecha de inicio – fecha de fin"
+                className="field h-12"
+                isClearable
+                clearButtonClassName="after:!bg-ink-muted"
+                ariaLabelledBy="reserve-title"
+              />
+            </div>
+
+            {days > 0 && (
+              <dl className="mt-4 space-y-2 rounded-2xl bg-primary-50 p-4 text-sm">
+                <div className="flex justify-between">
+                  <dt className="text-ink-soft">
+                    {formatPrice(product.price)} × {days} {days === 1 ? 'día' : 'días'}
+                  </dt>
+                  <dd className="tabular-nums">{formatPrice(total)}</dd>
+                </div>
+                <div className="flex justify-between border-t border-primary-200 pt-2 text-base font-bold">
+                  <dt>Total</dt>
+                  <dd className="tabular-nums">{formatPrice(total)}</dd>
+                </div>
+              </dl>
+            )}
+
+            <button type="button" onClick={startReservation} disabled={!days} className="btn-primary mt-4 h-12 w-full text-base">
+              {days ? 'Reservar ahora' : 'Selecciona las fechas para reservar'}
+            </button>
+          </section>
         </div>
       </div>
 
-      {/* Reservation Modal */}
-      {showReservationModal && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4 overflow-y-auto">
-          <div className="bg-white rounded-3xl w-full max-w-2xl my-8 relative">
-            {/* Close button */}
-            <button
-              onClick={resetReservation}
-              className="absolute top-4 right-4 p-2 hover:bg-gray-100 rounded-full z-10"
-            >
-              <X size={20} />
-            </button>
+      {/* Opiniones */}
+      <section id="opiniones" className="mt-16 scroll-mt-24 border-t border-line pt-10" aria-labelledby="reviews-title">
+        <div className="flex flex-wrap items-end justify-between gap-4">
+          <h2 id="reviews-title" className="text-2xl font-bold tracking-tight">
+            Opiniones
+          </h2>
+          {reviews?.length > 0 && (
+            <p className="flex items-center gap-2 text-sm text-ink-soft">
+              <Stars value={avg} /> {avg.toFixed(1)} de 5
+            </p>
+          )}
+        </div>
 
-            {/* STEP: Form */}
-            {reservationStep === 'form' && (
-              <div className="p-6 lg:p-8">
-                <h2 className="text-2xl font-bold text-gray-800 mb-2">¡Falta poco!</h2>
-                <p className="text-gray-600 mb-6">Finaliza tu reserva completando los siguientes datos</p>
-
-                {/* Product Summary */}
-                <div className="flex gap-4 p-4 bg-gray-50 rounded-xl mb-6">
-                  <img
-                    src={currentImage}
-                    alt={product.name}
-                    className="w-20 h-20 object-cover rounded-lg"
-                  />
-                  <div className="flex-1">
-                    <h3 className="font-semibold text-gray-800">{product.name}</h3>
-                    <p className="text-sm text-gray-500">{product.category?.name}</p>
-                    <p className="text-primary-500 font-bold mt-1">${calculateTotalPrice().toLocaleString()} total</p>
-                  </div>
-                </div>
-
-                {/* Dates Summary */}
-                <div className="flex gap-4 mb-6">
-                  <div className="flex-1 p-3 bg-gray-50 rounded-xl">
-                    <p className="text-xs text-gray-500">Fecha inicio</p>
-                    <p className="font-medium">{startDate?.toLocaleDateString('es-ES')}</p>
-                  </div>
-                  <div className="flex-1 p-3 bg-gray-50 rounded-xl">
-                    <p className="text-xs text-gray-500">Fecha fin</p>
-                    <p className="font-medium">{endDate?.toLocaleDateString('es-ES')}</p>
-                  </div>
-                  <div className="flex-1 p-3 bg-primary-50 rounded-xl">
-                    <p className="text-xs text-primary-600">Total días</p>
-                    <p className="font-bold text-primary-600">{calculateTotalDays()}</p>
-                  </div>
-                </div>
-
-                <h3 className="font-semibold text-gray-800 mb-4">Datos del cliente</h3>
-                
-                <form onSubmit={handleReservation} className="space-y-4">
-                  <div className="grid grid-cols-2 gap-4">
-                    <div>
-                      <label className="block text-sm font-medium text-gray-700 mb-1">Nombre *</label>
-                      <input
-                        type="text"
-                        required
-                        value={reservationData.name}
-                        onChange={(e) => setReservationData({ ...reservationData, name: e.target.value })}
-                        className="w-full px-4 py-3 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-500"
-                        placeholder="Tu nombre"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-sm font-medium text-gray-700 mb-1">Apellido *</label>
-                      <input
-                        type="text"
-                        required
-                        value={reservationData.surname}
-                        onChange={(e) => setReservationData({ ...reservationData, surname: e.target.value })}
-                        className="w-full px-4 py-3 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-500"
-                        placeholder="Tu apellido"
-                      />
-                    </div>
-                  </div>
-                  
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">Correo electrónico *</label>
-                    <input
-                      type="email"
-                      required
-                      value={reservationData.email}
-                      onChange={(e) => setReservationData({ ...reservationData, email: e.target.value })}
-                      className="w-full px-4 py-3 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-500"
-                      placeholder="tu@email.com"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">Teléfono *</label>
-                    <input
-                      type="tel"
-                      required
-                      value={reservationData.phone}
-                      onChange={(e) => setReservationData({ ...reservationData, phone: e.target.value })}
-                      className="w-full px-4 py-3 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-500"
-                      placeholder="+57 300 123 4567"
-                    />
-                  </div>
-                  
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">Dirección de entrega *</label>
-                    <input
-                      type="text"
-                      required
-                      value={reservationData.address}
-                      onChange={(e) => setReservationData({ ...reservationData, address: e.target.value })}
-                      className="w-full px-4 py-3 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-500"
-                      placeholder="Calle, número, ciudad"
-                    />
-                  </div>
-
-                  {/* Policies */}
-                  <div className="p-4 bg-gray-50 rounded-xl text-sm text-gray-600">
-                    <p className="font-medium text-gray-800 mb-2">Políticas de reserva:</p>
-                    <ul className="list-disc list-inside space-y-1">
-                      <li>Cancelación gratuita hasta 24 horas antes</li>
-                      <li>Se requiere documento de identidad al recibir</li>
-                      <li>Depósito de seguridad reembolsable</li>
-                    </ul>
-                  </div>
-
-                  <button
-                    type="submit"
-                    className="w-full py-4 bg-primary-500 text-white font-semibold rounded-xl hover:bg-primary-600 transition-colors"
-                  >
-                    Confirmar Reserva
-                  </button>
-                </form>
+        <div className="mt-6 grid gap-8 lg:grid-cols-[minmax(0,1fr)_380px]">
+          <div>
+            {reviews === null ? (
+              <div className="space-y-3">
+                <div className="skeleton h-24" />
+                <div className="skeleton h-24" />
               </div>
-            )}
-
-            {/* STEP: Loading */}
-            {reservationStep === 'loading' && (
-              <div className="p-12 text-center">
-                <div className="w-16 h-16 border-4 border-primary-200 border-t-primary-500 rounded-full animate-spin mx-auto mb-6"></div>
-                <h2 className="text-xl font-bold text-gray-800 mb-2">Procesando tu reserva...</h2>
-                <p className="text-gray-600">Por favor espera un momento</p>
+            ) : reviews.length === 0 ? (
+              <div className="rounded-2xl bg-paper px-6 py-10 text-center">
+                <MessageSquareText size={32} className="mx-auto text-ink-muted" aria-hidden="true" />
+                <p className="mt-3 font-medium">Todavía no hay opiniones</p>
+                <p className="mt-1 text-sm text-ink-soft">Sé la primera persona en contar cómo le fue.</p>
               </div>
+            ) : (
+              <ul className="divide-y divide-line">
+                {reviews.map((r) => (
+                  <li key={r.id} className="py-5 first:pt-0">
+                    <div className="flex items-center justify-between gap-4">
+                      <p className="font-semibold">{r.userName || 'Cliente'}</p>
+                      <Stars value={r.rating} size={14} />
+                    </div>
+                    {r.description && <p className="mt-2 max-w-prose text-ink-soft">{r.description}</p>}
+                  </li>
+                ))}
+              </ul>
             )}
+          </div>
 
-            {/* STEP: Success - With celebration image */}
-            {reservationStep === 'success' && reservationResult && (
-              <div className="flex flex-col lg:flex-row">
-                {/* Left side - Details */}
-                <div className="flex-1 p-6 lg:p-8">
-                  <h2 className="text-2xl font-bold text-gray-800 mb-2">¡Su reserva se ha realizado con éxito!</h2>
-                  <p className="text-gray-600 mb-6">Gracias por confiar en nosotros.</p>
-
-                  <div className="space-y-4">
-                    <div className="flex items-center gap-2">
-                      <span className="text-gray-500">•</span>
-                      <span className="text-gray-600">Fechas de reserva:</span>
-                      <span className="font-medium">
-                        {new Date(reservationResult.startDate).toLocaleDateString('es-ES')} - {new Date(reservationResult.endDate).toLocaleDateString('es-ES')}
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <span className="text-gray-500">•</span>
-                      <span className="text-gray-600">Nombre del producto:</span>
-                      <span className="font-medium">{reservationResult.productName}</span>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <span className="text-gray-500">•</span>
-                      <span className="text-gray-600">Precio total:</span>
-                      <span className="font-bold text-primary-500">${reservationResult.totalPrice?.toLocaleString()}</span>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <span className="text-gray-500">•</span>
-                      <span className="text-gray-600">Número de reserva:</span>
-                      <span className="font-mono font-bold">{reservationResult.reservationId}</span>
-                    </div>
-                  </div>
-
-                  <div className="mt-8 flex gap-4">
-                    <button
-                      onClick={() => navigate('/')}
-                      className="flex-1 py-3 border border-gray-200 rounded-xl font-medium hover:bg-gray-50 transition-colors"
-                    >
-                      Volver al inicio
-                    </button>
-                    <button
-                      onClick={() => navigate('/perfil')}
-                      className="flex-1 py-3 bg-primary-500 text-white rounded-xl font-medium hover:bg-primary-600 transition-colors"
-                    >
-                      Ver mis reservas
-                    </button>
-                  </div>
-                </div>
-
-                {/* Right side - Celebration image */}
-                <div className="hidden lg:flex items-center justify-center bg-gradient-to-br from-yellow-100 to-orange-100 rounded-r-3xl p-8">
-                  <img
-                    src={successImg}
-                    alt="¡Reserva exitosa!"
-                    className="w-64 h-auto object-contain"
-                  />
-                </div>
-              </div>
-            )}
-
-            {/* STEP: Error - With error image */}
-            {reservationStep === 'error' && (
-              <div className="p-8 text-center">
-                <img
-                  src={errorImg}
-                  alt="Error"
-                  className="w-48 h-48 object-contain mx-auto mb-6"
-                />
-                <h2 className="text-xl font-bold text-gray-800 mb-2">¡Ups! Algo salió mal</h2>
-                <p className="text-gray-600 mb-2">
-                  {errorMessage || 'No pudimos procesar tu reserva. Por favor intenta de nuevo.'}
-                </p>
-                <p className="text-sm text-gray-500 mb-6">
-                  Si el problema persiste, por favor contáctanos o intenta más tarde.
-                </p>
-                <div className="flex gap-4 max-w-md mx-auto">
-                  <button
-                    onClick={resetReservation}
-                    className="flex-1 py-3 border border-gray-200 rounded-xl font-medium hover:bg-gray-50 transition-colors"
-                  >
-                    Cerrar
-                  </button>
-                  <button
-                    onClick={() => setReservationStep('form')}
-                    className="flex-1 py-3 bg-primary-500 text-white rounded-xl font-medium hover:bg-primary-600 transition-colors"
-                  >
-                    Intentar de nuevo
-                  </button>
-                </div>
+          <div>
+            {user ? (
+              <ReviewForm productId={product.id} onCreated={loadReviews} />
+            ) : (
+              <div className="rounded-2xl border border-line p-5 text-sm text-ink-soft">
+                <Link to="/login" state={{ from: location.pathname }} className="font-semibold text-primary-700 hover:underline">
+                  Inicia sesión
+                </Link>{' '}
+                para dejar tu opinión.
               </div>
             )}
           </div>
         </div>
-      )}
+      </section>
+
+      {/* Confirmación de reserva */}
+      <Modal open={modal !== null} onClose={() => modal !== 'sending' && setModal(null)} title="Confirma tu reserva">
+        {(modal === 'confirm' || modal === 'sending') && (
+          <>
+            <div className="flex gap-4 rounded-2xl bg-paper p-3">
+              <img src={images[0] || PLACEHOLDER_IMG} alt="" className="size-20 shrink-0 rounded-xl object-cover" />
+              <div className="min-w-0">
+                <p className="truncate font-semibold">{product.name}</p>
+                {categoryName && <p className="text-sm text-ink-muted">{categoryName}</p>}
+              </div>
+            </div>
+            <dl className="mt-5 grid grid-cols-2 gap-3 text-sm">
+              <div className="rounded-xl border border-line p-3">
+                <dt className="text-ink-muted">Desde</dt>
+                <dd className="font-semibold">{fmt(startDate)}</dd>
+              </div>
+              <div className="rounded-xl border border-line p-3">
+                <dt className="text-ink-muted">Hasta</dt>
+                <dd className="font-semibold">{fmt(endDate)}</dd>
+              </div>
+              <div className="col-span-2 flex justify-between rounded-xl bg-primary-50 p-3 text-base">
+                <dt className="font-semibold">
+                  Total ({days} {days === 1 ? 'día' : 'días'})
+                </dt>
+                <dd className="font-bold tabular-nums">{formatPrice(total)}</dd>
+              </div>
+            </dl>
+            <div className="mt-5 text-sm text-ink-soft">
+              <p className="font-medium text-ink">Políticas de reserva</p>
+              <ul className="mt-2 list-disc space-y-1 pl-5">
+                <li>Cancelación gratuita hasta 24 horas antes</li>
+                <li>Se requiere documento de identidad al recibir</li>
+                <li>Depósito de seguridad reembolsable</li>
+              </ul>
+            </div>
+            <div className="mt-6 flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
+              <button type="button" onClick={() => setModal(null)} disabled={modal === 'sending'} className="btn-secondary">
+                Cancelar
+              </button>
+              <button type="button" onClick={confirmReservation} disabled={modal === 'sending'} className="btn-primary">
+                {modal === 'sending' && <LoaderCircle size={16} className="animate-spin" />}
+                {modal === 'sending' ? 'Reservando…' : 'Confirmar reserva'}
+              </button>
+            </div>
+          </>
+        )}
+
+        {modal === 'done' && (
+          <div className="text-center">
+            <p className="text-lg font-semibold">¡Tu reserva quedó registrada!</p>
+            <p className="mt-2 text-ink-soft">
+              {product.name}, del {fmt(startDate)} al {fmt(endDate)}. Total {formatPrice(total)}.
+            </p>
+            <div className="mt-6 flex flex-col gap-3 sm:flex-row sm:justify-center">
+              <Link to="/" className="btn-secondary">
+                Seguir explorando
+              </Link>
+              <Link to="/perfil" className="btn-primary">
+                Ver mis reservas
+              </Link>
+            </div>
+          </div>
+        )}
+
+        {modal === 'unavailable' && (
+          <div>
+            <p className="font-semibold">Las reservas en línea aún no están habilitadas</p>
+            <p className="mt-2 text-ink-soft">
+              {waHref
+                ? 'Escríbenos por WhatsApp con tus fechas y te confirmamos la disponibilidad.'
+                : 'Contáctanos para confirmar la disponibilidad de tus fechas.'}
+            </p>
+            <div className="mt-6 flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
+              <button type="button" onClick={() => setModal(null)} className="btn-secondary">
+                Cerrar
+              </button>
+              {waHref && (
+                <a href={waHref} target="_blank" rel="noopener noreferrer" className="btn-primary">
+                  Reservar por WhatsApp
+                </a>
+              )}
+            </div>
+          </div>
+        )}
+
+        {modal === 'error' && (
+          <div>
+            <p className="font-semibold">No pudimos crear la reserva</p>
+            <p className="mt-2 text-ink-soft">{errorMessage}</p>
+            <div className="mt-6 flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
+              <button type="button" onClick={() => setModal(null)} className="btn-secondary">
+                Cerrar
+              </button>
+              <button type="button" onClick={confirmReservation} className="btn-primary">
+                Intentar de nuevo
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
     </main>
   );
 };

@@ -1,56 +1,66 @@
 import { useApp } from '../context/AppContext';
-import { getBase64ImageSrc } from '../config/api';
+import { base64ToSrc } from '../config/api';
 
-import percusionImg from '../assets/categorias/imagen_hombre_percusion.svg';
-import vientosImg from '../assets/categorias/imagen_hombre_vientos.svg';
-import cuerdasImg from '../assets/categorias/imagen_hombre_cuerdas.svg';
+import percusionImg from '../assets/categorias/hombre_percusion.webp';
+import vientosImg from '../assets/categorias/hombre_vientos.webp';
+import cuerdasImg from '../assets/categorias/hombre_cuerdas.webp';
 
-// Fallback images for categories without base64 img
-const categoryFallbacks = {
-  'percusion': percusionImg,
-  'vientos': vientosImg,
-  'cuerdas': cuerdasImg,
+// Imagen local si la categoría no trae una propia desde el backend
+const fallbackFor = (name = '') => {
+  const n = name.toLowerCase();
+  if (n.includes('percus')) return percusionImg;
+  if (n.includes('viento')) return vientosImg;
+  return cuerdasImg;
 };
 
-const Categories = ({ onCategorySelect }) => {
-  const { categories } = useApp();
+const Categories = ({ selected, onSelect }) => {
+  const { categories, catalogStatus } = useApp();
 
-  const getCategoryImage = (category) => {
-    // First try to use base64 img from API
-    if (category.img) {
-      return getBase64ImageSrc(category.img);
-    }
-    // Fallback to local SVG images
-    const name = category.name?.toLowerCase() || '';
-    if (name.includes('percus')) return percusionImg;
-    if (name.includes('viento')) return vientosImg;
-    if (name.includes('cuerda')) return cuerdasImg;
-    return cuerdasImg;
-  };
+  if (catalogStatus === 'loading') {
+    return (
+      <div className="flex gap-3 overflow-hidden" aria-hidden="true">
+        {[...Array(5)].map((_, i) => (
+          <div key={i} className="skeleton h-32 w-32 shrink-0 rounded-2xl md:w-40" />
+        ))}
+      </div>
+    );
+  }
+
+  if (!categories.length) return null;
 
   return (
-    <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10">
-      <h2 className="text-xl font-bold text-gray-800 mb-6">Categorías</h2>
-      
-      <div className="flex flex-wrap justify-center gap-4">
-        {categories.map(category => (
+    <div
+      className="-mx-4 flex snap-x gap-3 overflow-x-auto overscroll-x-contain px-4 pb-2 [scrollbar-width:none] sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0"
+      role="group"
+      aria-label="Filtrar por categoría"
+    >
+      {categories.map((category) => {
+        const active = String(selected) === String(category.id);
+        return (
           <button
             key={category.id}
-            onClick={() => onCategorySelect(category.id)}
-            className="group flex flex-col items-center justify-center w-32 h-28 md:w-40 md:h-32 bg-gray-50 rounded-2xl hover:bg-primary-50 transition-all duration-300 shadow-sm hover:shadow-md"
+            type="button"
+            onClick={() => onSelect(active ? '' : String(category.id))}
+            aria-pressed={active}
+            className={`group flex h-32 w-32 shrink-0 snap-start flex-col items-center justify-center gap-2 rounded-2xl border-2 p-3 transition-[background-color,border-color,box-shadow] duration-200 md:w-40 ${
+              active
+                ? 'border-primary-500 bg-primary-50 shadow-card'
+                : 'border-transparent bg-paper hover:bg-primary-50'
+            }`}
           >
             <img
-              src={getCategoryImage(category)}
-              alt={category.name}
-              className="w-12 h-12 md:w-14 md:h-14 object-contain mb-2 group-hover:scale-110 transition-transform"
+              src={base64ToSrc(category.img) || fallbackFor(category.name)}
+              alt=""
+              loading="lazy"
+              className="size-14 object-contain transition-transform duration-300 ease-[var(--ease-out-expo)] group-hover:scale-110"
             />
-            <span className="text-sm font-medium text-gray-700 group-hover:text-primary-600">
+            <span className={`line-clamp-2 text-center text-sm font-medium ${active ? 'text-primary-800' : 'text-ink-soft'}`}>
               {category.name}
             </span>
           </button>
-        ))}
-      </div>
-    </section>
+        );
+      })}
+    </div>
   );
 };
 

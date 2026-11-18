@@ -1,124 +1,111 @@
-import { useState, useEffect } from 'react';
-import { Search, Trash2, UserCheck, Shield } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
+import { toast } from 'sonner';
 import { useApp } from '../../context/AppContext';
+import { ConfirmDialog, EmptyRow, PageHeader, SearchInput, SkeletonRows, Table } from './ui';
 
 const AdminUsers = () => {
-  const { fetchUsers, changeUserRole } = useApp();
-  const [users, setUsers] = useState([]);
+  const { user: me, fetchUsers, changeUserRole } = useApp();
+  const [users, setUsers] = useState(null);
   const [search, setSearch] = useState('');
-  const [loading, setLoading] = useState(true);
+  const [pending, setPending] = useState(null);
+
+  const load = useCallback(
+    () =>
+      fetchUsers().then(setUsers, (error) => {
+        toast.error(error.message);
+        setUsers([]);
+      }),
+    [fetchUsers],
+  );
 
   useEffect(() => {
-    loadUsers();
-  }, []);
+    load();
+  }, [load]);
 
-  const loadUsers = async () => {
-    setLoading(true);
-    const data = await fetchUsers();
-    setUsers(data);
-    setLoading(false);
-  };
-
-  const handleRoleChange = async (email, currentRole) => {
-    const newRole = currentRole === 'ADMIN' ? 'CUSTOMER' : 'ADMIN';
-    const success = await changeUserRole(email, newRole);
-    if (success) {
-      loadUsers();
-    }
-  };
-
-  const filteredUsers = users.filter(user =>
-    user.name?.toLowerCase().includes(search.toLowerCase()) ||
-    user.email?.toLowerCase().includes(search.toLowerCase())
+  const term = search.toLowerCase();
+  const filtered = (users || []).filter(
+    (u) => `${u.name} ${u.lastName}`.toLowerCase().includes(term) || u.email?.toLowerCase().includes(term),
   );
+
+  const nextRole = (u) => (u.userRole === 'ADMIN' ? 'CUSTOMER' : 'ADMIN');
 
   return (
     <div>
-      <h1 className="text-2xl font-bold text-gray-800 mb-2">Administrar Usuarios</h1>
-      <p className="text-gray-600 mb-6">Gestiona los usuarios y sus roles en la plataforma</p>
+      <PageHeader title="Usuarios" description="Consulta las cuentas y define quién administra la tienda." />
+      <SearchInput value={search} onChange={setSearch} placeholder="Buscar por nombre o correo" />
 
-      {/* Search */}
-      <div className="flex items-center gap-4 mb-6">
-        <div className="relative flex-1 max-w-md">
-          <input
-            type="text"
-            placeholder="Buscar usuario..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="w-full px-4 py-3 pl-10 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-500"
-          />
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" size={18} />
-        </div>
-      </div>
-
-      {/* Table */}
-      <div className="bg-white rounded-2xl shadow-sm overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full">
-            <thead>
-              <tr className="bg-primary-50">
-                <th className="px-6 py-4 text-left text-sm font-semibold text-gray-700">ID</th>
-                <th className="px-6 py-4 text-left text-sm font-semibold text-gray-700">Usuario</th>
-                <th className="px-6 py-4 text-left text-sm font-semibold text-gray-700">Email</th>
-                <th className="px-6 py-4 text-left text-sm font-semibold text-gray-700">Rol</th>
-                <th className="px-6 py-4 text-left text-sm font-semibold text-gray-700">Acciones</th>
+      <Table head={['Usuario', 'Correo', 'Rol', '']}>
+        {users === null ? (
+          <SkeletonRows cols={4} />
+        ) : filtered.length === 0 ? (
+          <EmptyRow cols={4}>No hay usuarios que coincidan con la búsqueda.</EmptyRow>
+        ) : (
+          filtered.map((u) => {
+            const isMe = u.email === me.email;
+            return (
+              <tr key={u.id} className="hover:bg-paper/60">
+                <td className="px-4 py-3">
+                  <div className="flex items-center gap-3">
+                    <span
+                      aria-hidden="true"
+                      className="inline-flex size-9 shrink-0 items-center justify-center rounded-full bg-primary-100 font-semibold text-primary-800"
+                    >
+                      {u.name?.charAt(0).toUpperCase() || 'U'}
+                    </span>
+                    <span className="font-medium whitespace-nowrap">
+                      {u.name} {u.lastName} {isMe && <span className="text-ink-muted">(tú)</span>}
+                    </span>
+                  </div>
+                </td>
+                <td className="px-4 py-3 text-ink-soft">{u.email}</td>
+                <td className="px-4 py-3">
+                  <span
+                    className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+                      u.userRole === 'ADMIN' ? 'bg-ink text-white' : 'bg-paper text-ink-soft ring-1 ring-line'
+                    }`}
+                  >
+                    {u.userRole === 'ADMIN' ? 'Administrador' : 'Cliente'}
+                  </span>
+                </td>
+                <td className="px-4 py-3 text-right">
+                  <button
+                    type="button"
+                    onClick={() => setPending(u)}
+                    disabled={isMe}
+                    title={isMe ? 'No puedes cambiar tu propio rol' : undefined}
+                    className="btn-secondary h-9 min-h-0 px-3 text-xs"
+                  >
+                    {u.userRole === 'ADMIN' ? 'Quitar admin' : 'Hacer admin'}
+                  </button>
+                </td>
               </tr>
-            </thead>
-            <tbody className="divide-y divide-gray-100">
-              {loading ? (
-                [...Array(5)].map((_, i) => (
-                  <tr key={i} className="animate-pulse">
-                    <td className="px-6 py-4"><div className="h-4 bg-gray-200 rounded w-12" /></td>
-                    <td className="px-6 py-4"><div className="h-4 bg-gray-200 rounded w-32" /></td>
-                    <td className="px-6 py-4"><div className="h-4 bg-gray-200 rounded w-48" /></td>
-                    <td className="px-6 py-4"><div className="h-4 bg-gray-200 rounded w-20" /></td>
-                    <td className="px-6 py-4"><div className="h-4 bg-gray-200 rounded w-24" /></td>
-                  </tr>
-                ))
-              ) : filteredUsers.length === 0 ? (
-                <tr>
-                  <td colSpan={5} className="px-6 py-12 text-center text-gray-500">
-                    No se encontraron usuarios
-                  </td>
-                </tr>
-              ) : (
-                filteredUsers.map(user => (
-                  <tr key={user.id} className="hover:bg-gray-50">
-                    <td className="px-6 py-4 text-gray-500 font-mono text-sm">{user.id}</td>
-                    <td className="px-6 py-4">
-                      <div className="flex items-center gap-3">
-                        <div className="w-10 h-10 rounded-full bg-primary-100 text-primary-600 flex items-center justify-center font-semibold">
-                          {user.name?.charAt(0).toUpperCase() || 'U'}
-                        </div>
-                        <span className="font-medium text-gray-800">{user.name} {user.lastName}</span>
-                      </div>
-                    </td>
-                    <td className="px-6 py-4 text-gray-600">{user.email}</td>
-                    <td className="px-6 py-4">
-                      <span className={`inline-flex items-center gap-1 px-3 py-1 rounded-full text-sm font-medium ${
-                        user.userRole === 'ADMIN' 
-                          ? 'bg-purple-100 text-purple-700'
-                          : 'bg-green-100 text-green-700'
-                      }`}>
-                        {user.userRole === 'ADMIN' ? <Shield size={14} /> : <UserCheck size={14} />}
-                        {user.userRole === 'ADMIN' ? 'Admin' : 'Usuario'}
-                      </span>
-                    </td>
-                    <td className="px-6 py-4">
-                      <button
-                        onClick={() => handleRoleChange(user.email, user.userRole)}
-                        className="px-3 py-1.5 text-sm font-medium text-primary-600 hover:bg-primary-50 rounded-lg transition-colors"
-                      >
-                        Cambiar rol
-                      </button>
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
+            );
+          })
+        )}
+      </Table>
+
+      <ConfirmDialog
+        open={Boolean(pending)}
+        title={pending && nextRole(pending) === 'ADMIN' ? 'Dar acceso de administrador' : 'Quitar acceso de administrador'}
+        message={
+          pending &&
+          (nextRole(pending) === 'ADMIN'
+            ? `${pending.name} podrá gestionar usuarios, categorías y productos.`
+            : `${pending.name} dejará de tener acceso al panel de administración.`)
+        }
+        confirmLabel="Confirmar"
+        danger={pending ? nextRole(pending) === 'CUSTOMER' : false}
+        onClose={() => setPending(null)}
+        onConfirm={async () => {
+          try {
+            await changeUserRole(pending.email, nextRole(pending));
+            toast.success('Rol actualizado');
+            await load();
+          } catch (error) {
+            toast.error(error.message);
+          }
+        }}
+      />
     </div>
   );
 };
